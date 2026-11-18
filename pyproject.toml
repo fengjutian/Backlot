@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "h3-film-pipeline"
+version = "1.0.0"
+description = "MiniMax H3 / H3-Image 本地短片流水线：参考图 -> 分镜图 -> 带音效视频 -> 成片"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "minimax-h3" }]
+keywords = ["comfyui", "minimax-h3", "video", "image-to-video", "automation"]
+
+# 刻意保持零运行时依赖：只用标准库。
+# 唯一前提是「有一个能跑 ComfyUI 的 Python」。
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+h3 = "h3.cli:main"
+
+[tool.setuptools]
+packages = ["h3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

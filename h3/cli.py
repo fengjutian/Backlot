@@ -1,0 +1,497 @@
+"""``h3`` 命令行入口。
+
+    python -m h3 doctor              # 环境体检
+    python -m h3 plan                # 查看制片计划（资产 / 分镜 / 时轴）
+    python -m h3 models --verify     # 检查本地模型文件
+    python -m h3 gen assets          # 出 5 张资产底图
+    python -m h3 gen shots           # 出 10 张分镜图
+    python -m h3 gen video           # 出 10 段带音效视频
+    python -m h3 assemble            # 合成成片
+    python -m h3 contact             # 生成缩略图墙（HTML）
+    python -m h3 all                 # 一条龙跑完
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from . import assemble as assemble_mod
+from . import doctor as doctor_mod
+from . import graphs, plan, runner
+from .client import ComfyClient, ComfyError
+from .config import MODELS, MODEL_PE, Settings
+
+
+# --------------------------------------------------------------------------
+# 输出helpers
+# --------------------------------------------------------------------------
+
+
+def _echo(message: str = "") -> None:
+    print(message, flush=True)
+
+
+def _force_utf8_stdio() -> None:
+    """强制标准输出用 UTF-8。
+
+    Windows 控制台默认代码页可能是 936(GBK)，中文输出会变成乱码。
+    这里把 stdout/stderr 切成 UTF-8，PowerShell 7 与 Windows Terminal 都能正确显示。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
+def _make_logger(verbose: bool):
+    def log(message: str) -> None:
+        if verbose:
+            _echo(message)
+
+    return log
+
+
+def _settings_from_args(args: argparse.Namespace) -> Settings:
+    return Settings(
+        comfy_root=Path(args.comfy_root),
+        server=args.server,
+        work_dir=Path(args.work_dir),
+        timeout=args.timeout,
+        verbose=bool(getattr(args, "verbose", False)),
+    )
+
+
+def _client(settings: Settings) -> ComfyClient:
+    client = ComfyClient(settings.server)
+    if not client.ping():
+        raise SystemExit(
+            f"连不上 ComfyUI：{settings.server}\n"
+            "请先启动：python main.py --preview-method none "
+            "--use-split-cross-attention --reserve-vram 1.5"
+        )
+    return client
+
+
+# --------------------------------------------------------------------------
+# 子命令
+# --------------------------------------------------------------------------
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    report = doctor_mod.run_doctor(settings, online=not args.no_online)
+    _echo(report.render())
+    return 0 if report.ok else 1
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    if args.json:
+        payload = {
+            "duration": plan.TOTAL_DURATION,
+            "raw_frames": plan.RAW_FRAMES,
+            "raw_duration": plan.RAW_DURATION,
+            "assets": [
+                {
+                    "id": a.id, "title": a.title, "size": [a.width, a.height],
+                    "seed": a.seed, "refs": list(a.refs), "note": a.note,
+                    "prompt": runner.asset_prompt(a),
+                }
+                for a in plan.ASSETS
+            ],
+            "shots": [
+                {
+                    "id": s.id, "title": s.title, "start": s.start,
+                    "duration": s.duration, "end": s.end, "frames": s.frames,
+                    "seed": s.seed, "video_seed": s.video_seed,
+                    "refs": list(s.refs), "note": s.note,
+                    "prompt": runner.shot_prompt(s),
+                    "video_prompt": s.video_prompt,
+                }
+                for s in plan.SHOTS
+            ],
+        }
+        _echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    _echo("=" * 78)
+    _echo(f"《空山剑影》制片计划  |  成片 {plan.TOTAL_DURATION}s  |  "
+          f"原始素材 {plan.RAW_FRAMES} 帧 ({plan.RAW_DURATION}s)")
+    _echo("=" * 78)
+
+    _echo("\n[资产底图]")
+    _echo(f"  {'ID':<5}{'名称':<18}{'分辨率':<14}{'Seed':<12}{'参考图':<10}备注")
+    for a in plan.ASSETS:
+        refs = ", ".join(a.refs) or "-"
+        _echo(f"  {a.id:<5}{a.title:<18}{f'{a.width}x{a.height}':<14}{a.seed:<12}{refs:<10}{a.note}")
+
+    _echo("\n[分镜]")
+    _echo(f"  {'ID':<6}{'名称':<20}{'时码':<20}{'片长':<7}{'帧':<5}{'参考图':<12}备注")
+    for s in plan.SHOTS:
+        refs = ", ".join(s.refs) or "-"
+        timecode = f"{s.start:05.1f}-{s.end:05.1f}s"
+        _echo(f"  {s.id:<6}{s.title:<20}{timecode:<20}{s.duration:<7.2f}{s.frames:<5}{refs:<12}{s.note}")
+
+    _echo("\n[视频参数]")
+    _echo(f"  分辨率 {plan.VIDEO_RES[0]}x{plan.VIDEO_RES[1]}  "
+          f"fps {graphs.VIDEO_SAMPLER['fps']}  "
+          f"steps {graphs.VIDEO_SAMPLER['steps']}  "
+          f"sigma {graphs.VIDEO_SAMPLER['shift_video']}/{graphs.VIDEO_SAMPLER['shift_audio']}  "
+          f"sampler {graphs.VIDEO_SAMPLER['sampler_name']}")
+    _echo(f"  帧数规则 17k+5: " + ", ".join(str(s.frames) for s in plan.SHOTS))
+    return 0
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    _echo(f"{'用途':<34}{'体积GiB':<11}{'目录':<20}文件")
+    _echo("-" * 100)
+    for model in MODELS:
+        state = ""
+        path = settings.model_path(model)
+        if args.verify:
+            if not path.is_file():
+                state = "  [缺失]"
+            elif path.stat().st_size != model.size_bytes:
+                state = "  [大小不符]"
+            else:
+                state = "  [OK]"
+        _echo(f"{model.purpose[:32]:<34}{model.size_gib:<11}{model.subdir:<20}{model.filename}{state}")
+
+    _echo("")
+    _echo(f"合计 {sum(m.size_bytes for m in MODELS) / (1024 ** 3):.2f} GiB")
+    _echo(f"可选（提示词扩写，默认不装）: {MODEL_PE.filename} "
+          f"{MODEL_PE.size_gib} GiB")
+
+    if args.json:
+        payload = [
+            {
+                "key": m.key, "filename": m.filename, "subdir": m.subdir,
+                "size_bytes": m.size_bytes, "size_gib": m.size_gib,
+                "sha256": m.sha256, "purpose": m.purpose,
+                "hf": m.hf_url(), "modelscope": m.ms_url(),
+            }
+            for m in MODELS
+        ]
+        _echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_gen(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    client = _client(settings)
+    log = _make_logger(args.verbose)
+    only = args.only.split(",") if args.only else None
+    skip = args.skip.split(",") if args.skip else None
+
+    if args.stage == "assets":
+        report = runner.run_assets(
+            client, settings, only=only, skip=skip,
+            resume=not args.force, seed_bump=args.seed_bump,
+            dry_run=args.dry_run, log=log,
+        )
+    elif args.stage == "shots":
+        report = runner.run_shots(
+            client, settings, only=only, skip=skip,
+            resume=not args.force, seed_bump=args.seed_bump,
+            dry_run=args.dry_run, log=log,
+        )
+    else:
+        report = runner.run_videos(
+            client, settings, only=only, skip=skip,
+            resume=not args.force, seed_bump=args.seed_bump,
+            dry_run=args.dry_run, log=log,
+        )
+
+    _echo("")
+    _echo(report.render())
+    return 0 if not report.failed else 1
+
+
+def cmd_dump_graph(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    if args.shot:
+        shot = plan.SHOT_BY_ID[args.shot]
+        graph = graphs.build_image_graph(
+            prompt=runner.shot_prompt(shot),
+            width=shot.width, height=shot.height, seed=shot.seed,
+            filename_prefix=f"h3/shots/{shot.id}",
+            refs=[graphs.RefImage(f"{r}.png", r) for r in shot.refs],
+        )
+        _echo(f"--- {shot.id} 生图 API 图 ---")
+        _echo(graphs.graph_summary(graph))
+        _echo("")
+        _echo(json.dumps(graph, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.asset:
+        asset = plan.ASSET_BY_ID[args.asset]
+        graph = graphs.build_image_graph(
+            prompt=runner.asset_prompt(asset),
+            width=asset.width, height=asset.height, seed=asset.seed,
+            filename_prefix=f"h3/assets/{asset.id}",
+            refs=[graphs.RefImage(f"{r}.png", r) for r in asset.refs],
+        )
+        _echo(f"--- {asset.id} 生图 API 图 ---")
+        _echo(graphs.graph_summary(graph))
+        _echo("")
+        _echo(json.dumps(graph, ensure_ascii=False, indent=2))
+        return 0
+
+    shot = plan.SHOTS[0]
+    graph = graphs.build_video_graph(
+        prompt=shot.video_prompt,
+        width=plan.VIDEO_RES[0], height=plan.VIDEO_RES[1],
+        length=shot.frames, noise_seed=shot.video_seed,
+        first_frame="S01.png", filename_prefix="h3/video/S01",
+    )
+    _echo(f"--- {shot.id} 视频 API 图 ---")
+    _echo(graphs.graph_summary(graph))
+    _echo("")
+    _echo(json.dumps(graph, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_assemble(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    out = Path(args.out) if args.out else (settings.film_dir / "空山剑影.mp4")
+    log = _make_logger(True)
+    _echo(f"合成成片 -> {out}")
+    try:
+        result = assemble_mod.assemble(
+            settings.videos_dir, out,
+            ffmpeg=args.ffmpeg, ffprobe=args.ffprobe,
+            fade_in=args.fade_in, fade_out=args.fade_out,
+            title=args.title, title_font=args.title_font,
+            keep_temp=args.keep_temp, log=log,
+        )
+    except assemble_mod.FfmpegError as exc:
+        _echo(f"合成失败: {exc}")
+        return 1
+    _echo("")
+    _echo(f"完成: {result.output}")
+    _echo(f"  时长 {result.duration}s  段数 {result.segments}  "
+          f"淡入 {result.fade_in}s / 淡出 {result.fade_out}s  用时 {result.seconds}s")
+    return 0
+
+
+def cmd_contact(args: argparse.Namespace) -> int:
+    """生成一张 HTML 缩略图墙，方便一眼扫过全部产物。"""
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+
+    items: list[tuple[str, Path, str]] = []
+    for asset in plan.ASSETS:
+        path = settings.assets_dir / f"{asset.id}.png"
+        if path.exists():
+            items.append((asset.id, path, asset.title))
+    for shot in plan.SHOTS:
+        path = settings.shots_dir / f"{shot.id}.png"
+        if path.exists():
+            items.append((shot.id, path, shot.title))
+        video = settings.videos_dir / f"{shot.id}.mp4"
+        if video.exists():
+            items.append((shot.id + " ▶", video, shot.title + "（视频）"))
+
+    if not items:
+        _echo("还没有产物，先跑 `h3 gen assets`。")
+        return 1
+
+    html = ["<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>",
+            "<title>空山剑影 · 产物总览</title><style>",
+            "body{background:#15171a;color:#e8e6e1;font:14px/1.5 system-ui,sans-serif;margin:24px}",
+            "h1{font-size:20px;font-weight:600;margin:0 0 18px}",
+            ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:16px}",
+            "figure{margin:0;background:#1e2126;border-radius:8px;overflow:hidden}",
+            "figure img,figure video{width:100%;display:block;background:#000}",
+            "figcaption{padding:8px 12px;font-size:13px;color:#b9b5ad}",
+            "figcaption b{color:#f0ede6}",
+            "</style></head><body>",
+            f"<h1>空山剑影 · 产物总览（{len(items)} 项）</h1><div class='grid'>"]
+    for ident, path, title in items:
+        rel = path.as_posix()
+        tag = ("<video controls preload='metadata' src='%s'></video>" % rel
+               if path.suffix.lower() in (".mp4", ".webm") else
+               "<img loading='lazy' src='%s' alt='%s'>" % (rel, ident))
+        html.append(f"<figure>{tag}<figcaption><b>{ident}</b> · {title}</figcaption></figure>")
+    html.append("</div></body></html>")
+
+    out = settings.work_dir / "contact.html"
+    out.write_text("\n".join(html), encoding="utf-8")
+    _echo(f"缩略图墙: {out}")
+    _echo(f"用浏览器打开：file:///{out.as_posix()}")
+    return 0
+
+
+def cmd_all(args: argparse.Namespace) -> int:
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    client = _client(settings)
+    log = _make_logger(args.verbose)
+
+    stages = []
+    if not args.skip_video:
+        stages = ["assets", "shots", "video"]
+    else:
+        stages = ["assets", "shots"]
+
+    for stage in stages:
+        _echo(f"\n=== 阶段：{stage} ===")
+        if stage == "assets":
+            report = runner.run_assets(client, settings, resume=True, log=log)
+        elif stage == "shots":
+            report = runner.run_shots(client, settings, resume=True, log=log)
+        else:
+            report = runner.run_videos(client, settings, resume=True, log=log)
+        _echo(report.render())
+        if report.failed:
+            _echo("该阶段有失败项，已中止。修好后重跑同一条命令即可断点续跑。")
+            return 1
+
+    if not args.skip_video:
+        _echo("\n=== 阶段：assemble ===")
+        out = settings.film_dir / "空山剑影.mp4"
+        result = assemble_mod.assemble(
+            settings.videos_dir, out, fade_in=args.fade_in, fade_out=args.fade_out,
+            title=args.title, title_font=args.title_font, log=log,
+        )
+        _echo(f"完成: {result.output}  ({result.duration}s)")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# 参数解析
+# --------------------------------------------------------------------------
+
+
+def _add_global_options(parser: argparse.ArgumentParser, *, suppress: bool) -> None:
+    """把全局参数挂到 parser 上。
+
+    ``suppress=True`` 用于子解析器：默认值设为 ``argparse.SUPPRESS``，
+    这样「用户没写这个参数」时 argparse **不会碰这个属性**，
+    主解析器已经解析出来的值就不会被子解析器的默认值覆盖。
+    效果是 ``h3 --comfy-root X doctor`` 和 ``h3 doctor --comfy-root X`` 都能用。
+    """
+    if suppress:
+        extra: dict[str, Any] = {"default": argparse.SUPPRESS}
+    else:
+        extra = {}
+
+    parser.add_argument(
+        "--comfy-root",
+        help="ComfyUI 安装目录（默认 C:\\ComfyUI）",
+        **({"default": str(Settings().comfy_root)} if not suppress else extra),
+    )
+    parser.add_argument(
+        "--server",
+        help="ComfyUI 地址（默认 http://127.0.0.1:8188）",
+        **({"default": Settings().server} if not suppress else extra),
+    )
+    parser.add_argument(
+        "--work-dir",
+        help="产物目录（默认 <仓库>/work）",
+        **({"default": str(Settings().work_dir)} if not suppress else extra),
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        help="单个任务的超时秒数（默认 3600）",
+        **({"default": Settings().timeout} if not suppress else extra),
+    )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true",
+        help="输出详细日志",
+        **({"default": False} if not suppress else extra),
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="h3",
+        description="MiniMax H3 / H3-Image 短片自动化流水线",
+    )
+    _add_global_options(parser, suppress=False)
+
+    # 子命令也接受同一批全局参数（用 SUPPRESS 避免默认值互相覆盖）
+    common = argparse.ArgumentParser(add_help=False)
+    _add_global_options(common, suppress=True)
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("doctor", parents=[common], help="环境体检")
+    p.add_argument("--no-online", action="store_true", help="不检查 ComfyUI 服务")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("plan", parents=[common], help="查看制片计划")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.set_defaults(func=cmd_plan)
+
+    p = sub.add_parser("models", parents=[common], help="模型清单")
+    p.add_argument("--verify", action="store_true", help="检查本地文件是否齐全")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.set_defaults(func=cmd_models)
+
+    p = sub.add_parser("gen", parents=[common], help="生成产物")
+    p.add_argument("stage", choices=["assets", "shots", "video"])
+    p.add_argument("--only", help="只跑指定 id，逗号分隔（如 A1,S03）")
+    p.add_argument("--skip", help="跳过指定 id，逗号分隔")
+    p.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
+    p.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
+    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
+    p.set_defaults(func=cmd_gen)
+
+    p = sub.add_parser("dump-graph", parents=[common], help="打印某个任务的 API 图")
+    p.add_argument("--shot", help="镜头 id（如 S03）")
+    p.add_argument("--asset", help="资产 id（如 A1）")
+    p.set_defaults(func=cmd_dump_graph)
+
+    p = sub.add_parser("assemble", parents=[common], help="合成成片")
+    p.add_argument("--out", help="输出路径")
+    p.add_argument("--ffmpeg", help="ffmpeg 可执行文件路径")
+    p.add_argument("--ffprobe", help="ffprobe 可执行文件路径")
+    p.add_argument("--fade-in", type=float, default=0.5, help="开头淡入秒数")
+    p.add_argument("--fade-out", type=float, default=0.5, help="结尾淡出秒数")
+    p.add_argument("--title", help="叠加的片名（需要 --title-font）")
+    p.add_argument("--title-font", help="字体文件路径（.ttf/.otf）")
+    p.add_argument("--keep-temp", action="store_true", help="保留中间文件")
+    p.set_defaults(func=cmd_assemble)
+
+    p = sub.add_parser("contact", parents=[common], help="生成产物缩略图墙")
+    p.set_defaults(func=cmd_contact)
+
+    p = sub.add_parser("all", parents=[common], help="一条龙：资产 → 分镜 → 视频 → 成片")
+    p.add_argument("--skip-video", action="store_true", help="只跑到分镜图")
+    p.add_argument("--fade-in", type=float, default=0.5)
+    p.add_argument("--fade-out", type=float, default=0.5)
+    p.add_argument("--title")
+    p.add_argument("--title-font")
+    p.set_defaults(func=cmd_all)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdio()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        _echo("\n已中断。")
+        return 130
+    except ComfyError as exc:
+        _echo(f"ComfyUI 错误: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

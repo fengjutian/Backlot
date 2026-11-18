@@ -1,0 +1,104 @@
+# ============================================================
+# MiniMax H3 短片流水线 —— Git 忽略规则
+#
+# 原则：源码、文档、工作流 JSON 一律入库；
+#       可重新下载 / 可重新生成的产物一律不入库。
+# ============================================================
+
+# ---------- Python 字节码与构建产物 ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+sdist/
+wheels/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# ---------- 虚拟环境 ----------
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# ---------- 测试 / 类型检查 / lint 缓存 ----------
+.pytest_cache/
+.cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# ---------- 流水线产物（work/ 全部由运行时生成，可随时重建） ----------
+work/
+# assemble.py 在输出目录旁建的 ffmpeg 中间目录
+.assemble_*/
+*.concat.txt
+
+# ---------- 模型权重（合计约 46 GiB，scripts/download_models.ps1 可重新拉取） ----------
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+*.bin
+*.gguf
+*.onnx
+models/
+ComfyUI/
+comfyui/
+
+# ---------- 本地配置与密钥 ----------
+.env
+.env.*
+!.env.example
+*.local
+config.local.*
+h3.local.*
+secrets.*
+
+# ---------- 媒体中间产物（万一落在仓库内） ----------
+*.tmp
+*.part
+*.ytdl
+*.bak
+*.orig
+*.rej
+
+# ---------- IDE ----------
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# ---------- 操作系统 ----------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ---------- 日志与临时目录 ----------
+*.log
+logs/
+tmp/
+temp/

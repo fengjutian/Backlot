@@ -1,0 +1,261 @@
+"""ComfyUI HTTP API 客户端（纯标准库实现）。
+
+刻意不引入 requests / websocket 等依赖：这套工具的唯一硬前提是
+「系统里有一个能跑 ComfyUI 的 Python」，多一个依赖就多一个装不上的理由。
+
+用到的接口：
+
+===========================  ==========================================
+``POST /upload/image``       上传参考图（multipart/form-data）
+``POST /prompt``             提交 API 图，返回 prompt_id
+``GET  /history/{id}``       查询执行结果
+``GET  /view``               下载产物（图片 / 视频）
+``GET  /system_stats``       读显存占用
+``GET  /object_info``        读节点定义（校验 API 图用）
+===========================  ==========================================
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+
+class ComfyError(RuntimeError):
+    """ComfyUI 返回了错误，或连接失败。"""
+
+
+class ComfyClient:
+    """ComfyUI 的薄客户端。"""
+
+    def __init__(self, server: str = "http://127.0.0.1:8188", timeout: float = 120.0) -> None:
+        self.server = server.rstrip("/")
+        self.timeout = timeout
+        self.client_id = str(uuid.uuid4())
+
+    # ------------------------------------------------------------------
+    # 底层
+    # ------------------------------------------------------------------
+
+    def _url(self, path: str) -> str:
+        return f"{self.server}/{path.lstrip('/')}"
+
+    def _get_json(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
+        url = self._url(path)
+        if params:
+            url = f"{url}?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")
+            raise ComfyError(f"GET {url} -> HTTP {exc.code}: {body[:500]}") from exc
+        except Exception as exc:  # noqa: BLE001 - 网络异常统一转成 ComfyError
+            raise ComfyError(f"GET {url} 失败: {exc}") from exc
+
+    def _post_json(self, path: str, payload: Any) -> Any:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            self._url(path),
+            data=data,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")
+            raise ComfyError(f"POST {path} -> HTTP {exc.code}: {body[:800]}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ComfyError(f"POST {path} 失败: {exc}") from exc
+
+    # ------------------------------------------------------------------
+    # 接口
+    # ------------------------------------------------------------------
+
+    def ping(self) -> bool:
+        """服务是否在线。"""
+        try:
+            self._get_json("/system_stats")
+            return True
+        except ComfyError:
+            return False
+
+    def system_stats(self) -> dict[str, Any]:
+        return self._get_json("/system_stats")
+
+    def device_info(self) -> list[dict[str, Any]]:
+        """返回 GPU 列表，含显存总量/空闲（字节）。"""
+        stats = self.system_stats()
+        return stats.get("devices", [])
+
+    def vram_snapshot(self) -> tuple[int, int]:
+        """返回 ``(已用, 总量)`` 字节；取不到就返回 (0, 0)。"""
+        try:
+            devs = self.device_info()
+        except ComfyError:
+            return (0, 0)
+        for dev in devs:
+            total = dev.get("vram_total") or 0
+            free = dev.get("vram_free") or 0
+            if total:
+                return (int(total) - int(free), int(total))
+        return (0, 0)
+
+    def object_info(self, class_type: str | None = None) -> dict[str, Any]:
+        """节点定义。``class_type`` 为空时返回全部节点（很大）。"""
+        path = f"/object_info/{class_type}" if class_type else "/object_info"
+        return self._get_json(path)
+
+    def upload_image(self, path: Path | str, subfolder: str = "", overwrite: bool = True) -> str:
+        """上传一张图到 ComfyUI 的 ``input/``，返回可用于 ``LoadImage`` 的文件名。
+
+        ComfyUI 侧的引用名格式是 ``<subfolder>/<filename>``（subfolder 为空时就是文件名）。
+        """
+        src = Path(path)
+        if not src.is_file():
+            raise ComfyError(f"参考图不存在: {src}")
+
+        filename = src.name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        boundary = f"----h3{uuid.uuid4().hex}"
+
+        parts: list[bytes] = []
+        for key, value in (
+            ("overwrite", "true" if overwrite else "false"),
+            ("subfolder", subfolder),
+            ("type", "input"),
+        ):
+            parts.append(f"--{boundary}\r\n".encode())
+            parts.append(f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode())
+            parts.append(f"{value}\r\n".encode())
+        parts.append(f"--{boundary}\r\n".encode())
+        parts.append(
+            f'Content-Disposition: form-data; name="image"; filename="{filename}"\r\n'.encode()
+        )
+        parts.append(f"Content-Type: {content_type}\r\n\r\n".encode())
+        parts.append(src.read_bytes())
+        parts.append(f"\r\n--{boundary}--\r\n".encode())
+
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            self._url("/upload/image"),
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")
+            raise ComfyError(f"上传 {src.name} 失败: HTTP {exc.code} {detail[:300]}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ComfyError(f"上传 {src.name} 失败: {exc}") from exc
+
+        name = payload.get("name") or filename
+        sub = payload.get("subfolder") or subfolder
+        return f"{sub}/{name}" if sub else name
+
+    def queue_prompt(self, graph: Mapping[str, Any]) -> str:
+        """提交 API 图，返回 prompt_id。"""
+        payload = {"prompt": dict(graph), "client_id": self.client_id}
+        result = self._post_json("/prompt", payload)
+        if "error" in result:
+            detail = result.get("error", {})
+            extra = result.get("node_errors", {})
+            raise ComfyError(
+                "ComfyUI 拒绝了这个 API 图:\n"
+                f"  error: {json.dumps(detail, ensure_ascii=False)[:800]}\n"
+                f"  node_errors: {json.dumps(extra, ensure_ascii=False)[:800]}"
+            )
+        prompt_id = result.get("prompt_id")
+        if not prompt_id:
+            raise ComfyError(f"提交后没有拿到 prompt_id: {json.dumps(result)[:300]}")
+        return prompt_id
+
+    def history(self, prompt_id: str) -> dict[str, Any]:
+        return self._get_json(f"/history/{prompt_id}")
+
+    def wait_for(
+        self,
+        prompt_id: str,
+        *,
+        poll: float = 2.0,
+        timeout: float = 3600.0,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> dict[str, Any]:
+        """轮询等待执行结束，返回该 prompt 的 history 条目。
+
+        :raises ComfyError: 超时，或执行过程中报错。
+        """
+        deadline = time.time() + timeout
+        started = time.time()
+        while time.time() < deadline:
+            hist = self.history(prompt_id)
+            entry = hist.get(prompt_id)
+            if entry:
+                status = entry.get("status", {})
+                if status.get("completed"):
+                    return entry
+                messages = status.get("messages", [])
+                for message in messages:
+                    if isinstance(message, list) and len(message) == 2 and message[0] == "execution_error":
+                        detail = message[1]
+                        raise ComfyError(
+                            "执行出错:\n"
+                            f"  node: {detail.get('node_id')} type: {detail.get('node_type')}\n"
+                            f"  exception: {detail.get('exception_type')}: {detail.get('exception_message')}"
+                        )
+            if on_progress:
+                on_progress(time.time() - started)
+            time.sleep(poll)
+        raise ComfyError(f"等待 {prompt_id} 超时（{timeout:.0f}s）")
+
+    def download(self, filename: str, subfolder: str = "", folder_type: str = "output") -> bytes:
+        """下载产物字节。"""
+        params = {"filename": filename, "subfolder": subfolder, "type": folder_type}
+        url = self._url("/view") + "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"Accept": "*/*"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read()
+        except Exception as exc:  # noqa: BLE001
+            raise ComfyError(f"下载产物 {filename} 失败: {exc}") from exc
+
+    def collect_outputs(self, entry: Mapping[str, Any], dest_dir: Path) -> list[Path]:
+        """把 history 条目里的产物落到 ``dest_dir``，返回落盘路径列表。"""
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[Path] = []
+        for _node_id, node_out in (entry.get("outputs") or {}).items():
+            for kind in ("images", "gifs", "videos"):
+                for item in node_out.get(kind, []) or []:
+                    filename = item.get("filename")
+                    if not filename:
+                        continue
+                    data = self.download(
+                        filename,
+                        item.get("subfolder", ""),
+                        item.get("type", "output"),
+                    )
+                    suffix = Path(filename).suffix or ".bin"
+                    target = dest_dir / f"{Path(filename).stem}{suffix}"
+                    target.write_bytes(data)
+                    saved.append(target)
+        return saved
+
+    def interrupt(self) -> None:
+        """打断当前执行。"""
+        try:
+            self._post_json("/interrupt", {})
+        except ComfyError:
+            pass

@@ -1,0 +1,386 @@
+"""ComfyUI API 图（prompt graph）构建器。
+
+只发 API 格式的 JSON，不依赖 UI 工作流。这带来三个好处：
+
+* **不加载提示词扩写模型**。上游工作流里的 ``TextGenerateV2`` 分支被整段跳过，
+  省下 6.84 GiB 模型和一次额外加载。
+* **尺寸精确可控**。上游 UI 工作流把 width/height 接到「参考图缩放后」的尺寸上，
+  纯文生图时会退化成 2048x2048。这里直接写常量，每个镜头多少像素一目了然。
+* **可校验**。构建出来的图会用 ``/object_info`` 逐字段核对键名，
+  在提交前就把「键名写错」这类错误挡在本地。
+
+节点 API 键名全部来自 ComfyUI v0.45.0 源码（``comfy_extras/nodes_minimax_h3.py``、
+``comfy_extras/nodes_model_advanced.py``），不靠猜。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping, Sequence
+
+# --------------------------------------------------------------------------
+# 模型文件名常量
+# --------------------------------------------------------------------------
+
+IMAGE_UNET = "minimax_h3_image_pruned_w4a8.safetensors"
+TEXT_ENCODER = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+IMAGE_VAE = "minimax_h3_image_vae_fp16.safetensors"
+
+VIDEO_UNET = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
+VIDEO_UNET_OFFICIAL = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
+AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
+
+#: 生图采样参数（照抄，别改）
+IMAGE_SAMPLER = {
+    "steps": 6,
+    "cfg": 1.0,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "denoise": 1.0,
+}
+
+#: 视频采样参数（照抄，别改）
+VIDEO_SAMPLER = {
+    "sampler_name": "res_multistep",
+    "scheduler": "simple",
+    "steps": 4,
+    "denoise": 1.0,
+    "shift_video": 12.0,
+    "shift_audio": 3.0,
+    "attention": "comfy kitchen attention",
+    "fps": 24,
+}
+
+
+@dataclass(frozen=True)
+class RefImage:
+    """一张参考图。``filename`` 是 ComfyUI ``input/`` 目录下的文件名。"""
+
+    filename: str
+    label: str = ""
+
+
+def _ref_input_key(index: int) -> str:
+    """参考图槽位的 API 键名。
+
+    ``MiniMaxH3ImageConditioning`` 用的是 Autogrow 输入，真实键名带点号：
+    ``images.image_1``。写成 ``image_1`` 会报 ``Value not in list``。
+    """
+    return f"images.image_{index}"
+
+
+# --------------------------------------------------------------------------
+# 生图图
+# --------------------------------------------------------------------------
+
+
+def build_image_graph(
+    *,
+    prompt: str,
+    width: int,
+    height: int,
+    seed: int,
+    filename_prefix: str,
+    refs: Sequence[RefImage] = (),
+    unet_name: str = IMAGE_UNET,
+    clip_name: str = TEXT_ENCODER,
+    vae_name: str = IMAGE_VAE,
+) -> dict[str, dict[str, Any]]:
+    """构建 MiniMax H3-Image 的 API 图。
+
+    :param prompt: 最终提示词（已含风格底座）。
+    :param width: 输出宽，必须是 32 的倍数。
+    :param height: 输出高，必须是 32 的倍数。
+    :param seed: 采样种子。
+    :param filename_prefix: ``SaveImage`` 的输出前缀。
+    :param refs: 参考图，顺序即 ``<Picture 1>`` / ``<Picture 2>`` 的顺序。
+    """
+    for value, name in ((width, "width"), (height, "height")):
+        if value <= 0 or value % 32 != 0:
+            raise ValueError(f"{name} 必须是 32 的正整数倍，得到 {value}")
+
+    nodes: dict[str, dict[str, Any]] = {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": unet_name, "weight_dtype": "default"},
+        },
+        "2": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": clip_name, "type": "minimax", "device": "default"},
+        },
+        "3": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": vae_name},
+        },
+    }
+
+    # 参考图加载器
+    ref_node_ids: list[str] = []
+    next_id = 10
+    for ref in refs:
+        node_id = str(next_id)
+        next_id += 1
+        nodes[node_id] = {
+            "class_type": "LoadImage",
+            "inputs": {"image": ref.filename},
+        }
+        ref_node_ids.append(node_id)
+
+    cond_inputs: dict[str, Any] = {
+        "clip": ["2", 0],
+        "vae": ["3", 0],
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+    }
+    for index, node_id in enumerate(ref_node_ids, start=1):
+        cond_inputs[_ref_input_key(index)] = [node_id, 0]
+
+    nodes["4"] = {
+        "class_type": "MiniMaxH3ImageConditioning",
+        "inputs": cond_inputs,
+    }
+    nodes["5"] = {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {"conditioning": ["4", 0]},
+    }
+    nodes["6"] = {
+        "class_type": "KSampler",
+        "inputs": {
+            "model": ["1", 0],
+            "positive": ["4", 0],
+            "negative": ["5", 0],
+            "latent_image": ["4", 1],
+            "seed": seed,
+            **IMAGE_SAMPLER,
+        },
+    }
+    nodes["7"] = {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["3", 0]}}
+    nodes["8"] = {
+        "class_type": "SaveImage",
+        "inputs": {"images": ["7", 0], "filename_prefix": filename_prefix},
+    }
+    return nodes
+
+
+# --------------------------------------------------------------------------
+# 图生视频图
+# --------------------------------------------------------------------------
+
+
+def build_video_graph(
+    *,
+    prompt: str,
+    width: int,
+    height: int,
+    length: int,
+    noise_seed: int,
+    first_frame: str,
+    filename_prefix: str,
+    last_frame: str | None = None,
+    unet_name: str = VIDEO_UNET,
+    clip_name: str = TEXT_ENCODER,
+    video_vae_name: str = VIDEO_VAE,
+    audio_vae_name: str = AUDIO_VAE,
+    attention: str = VIDEO_SAMPLER["attention"],
+) -> dict[str, dict[str, Any]]:
+    """构建 MiniMax H3 Video 的 API 图。
+
+    :param length: 帧数。必须是 ``17k+5``（5, 22, 39, 56, 73, 90...），24fps。
+    :param first_frame: 首帧图在 ``input/`` 下的文件名。
+    :param last_frame: 尾帧文件名；单图转视频时留空。
+    """
+    if (length - 5) % 17 != 0:
+        raise ValueError(f"length 必须落在 17k+5 网格上（5/22/39/56/73...），得到 {length}")
+    for value, name in ((width, "width"), (height, "height")):
+        if value <= 0 or value % 32 != 0:
+            raise ValueError(f"{name} 必须是 32 的正整数倍，得到 {value}")
+
+    nodes: dict[str, dict[str, Any]] = {
+        "1": {
+            "class_type": "UNETLoader",
+            "inputs": {"unet_name": unet_name, "weight_dtype": "default"},
+        },
+        "2": {
+            "class_type": "MiniMaxH3SigmaShift",
+            "inputs": {
+                "model": ["1", 0],
+                "shift_video": VIDEO_SAMPLER["shift_video"],
+                "shift_audio": VIDEO_SAMPLER["shift_audio"],
+            },
+        },
+        "3": {
+            "class_type": "ModelAttentionBackend",
+            "inputs": {"model": ["2", 0], "attention": attention},
+        },
+        "4": {
+            "class_type": "CLIPLoader",
+            "inputs": {"clip_name": clip_name, "type": "minimax", "device": "default"},
+        },
+        "5": {"class_type": "VAELoader", "inputs": {"vae_name": video_vae_name}},
+        "6": {"class_type": "VAELoader", "inputs": {"vae_name": audio_vae_name}},
+        "7": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
+    }
+
+    i2v_inputs: dict[str, Any] = {
+        "clip": ["4", 0],
+        "vae": ["5", 0],
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+        "length": length,
+        "first_frame": ["7", 0],
+    }
+    if last_frame:
+        nodes["8"] = {"class_type": "LoadImage", "inputs": {"image": last_frame}}
+        i2v_inputs["last_frame"] = ["8", 0]
+
+    nodes["9"] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": i2v_inputs}
+    nodes["10"] = {"class_type": "BasicGuider", "inputs": {"model": ["3", 0], "conditioning": ["9", 0]}}
+    nodes["11"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": noise_seed}}
+    nodes["12"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": VIDEO_SAMPLER["sampler_name"]}}
+    nodes["13"] = {
+        "class_type": "BasicScheduler",
+        "inputs": {
+            "model": ["3", 0],
+            "scheduler": VIDEO_SAMPLER["scheduler"],
+            "steps": VIDEO_SAMPLER["steps"],
+            "denoise": VIDEO_SAMPLER["denoise"],
+        },
+    }
+    nodes["14"] = {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+            "noise": ["11", 0],
+            "guider": ["10", 0],
+            "sampler": ["12", 0],
+            "sigmas": ["13", 0],
+            "latent_image": ["9", 1],
+        },
+    }
+    nodes["15"] = {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["5", 0]}}
+    nodes["16"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["14", 1], "vae": ["6", 0]}}
+    nodes["17"] = {
+        "class_type": "CreateVideo",
+        "inputs": {"images": ["15", 0], "audio": ["16", 0], "fps": VIDEO_SAMPLER["fps"]},
+    }
+    nodes["18"] = {
+        "class_type": "SaveVideo",
+        "inputs": {
+            "video": ["17", 0],
+            "filename_prefix": filename_prefix,
+            "format": "mp4",
+            "codec": "auto",
+        },
+    }
+    return nodes
+
+
+# --------------------------------------------------------------------------
+# 校验
+# --------------------------------------------------------------------------
+
+
+class GraphValidationError(ValueError):
+    """API 图与 ComfyUI 节点定义不一致。"""
+
+
+#: ComfyUI v3 节点里 autogrow 输入的类型标记。
+#: 例如 MiniMaxH3ImageConditioning 的 images：
+#:   "images": ["COMFY_AUTOGROW_V3", {"template": {"input": "@{required=}", "prefix": "image_", ...}}]
+#: 真实传参用扁平键 "images.image_1"，但 /object_info 里只列得出 "images"。
+_AUTOGROW_MARKERS = ("COMFY_AUTOGROW", "Autogrow")
+
+
+def _autogrow_prefixes(spec: Mapping[str, Any]) -> dict[str, str]:
+    """返回 ``{基础键名: 子键前缀}``，例如 ``{"images": "image_"}``。"""
+    out: dict[str, str] = {}
+    inputs = spec.get("input", {})
+    for category in ("required", "optional"):
+        for key, value in (inputs.get(category) or {}).items():
+            if not isinstance(value, (list, tuple)) or not value:
+                continue
+            type_name = str(value[0])
+            if not any(marker in type_name for marker in _AUTOGROW_MARKERS):
+                continue
+            options = value[1] if len(value) > 1 and isinstance(value[1], dict) else {}
+            template = options.get("template") or {}
+            prefix = template.get("prefix") or ""
+            out[key] = str(prefix)
+    return out
+
+
+def validate_graph(graph: Mapping[str, Any], object_info: Mapping[str, Any]) -> list[str]:
+    """用 ``/object_info`` 返回的节点定义校验 API 图。
+
+    返回问题列表，空列表表示通过。**不会抛异常**，方便一次性列出所有问题。
+
+    注意 autogrow 输入：``MiniMaxH3ImageConditioning`` 的 schema 里只列得出
+    ``images``，但真实传参是扁平的 ``images.image_1``。两者都要放行。
+    """
+    problems: list[str] = []
+
+    for node_id, node in graph.items():
+        class_type = node.get("class_type")
+        if class_type not in object_info:
+            problems.append(f"节点 {node_id}: 未知 class_type {class_type!r}（ComfyUI 里没有这个节点）")
+            continue
+
+        spec = object_info[class_type]
+        valid = spec.get("input", {}).get("required", {})
+        optional = spec.get("input", {}).get("optional", {})
+        allowed = set(valid) | set(optional)
+        autogrow = _autogrow_prefixes(spec)
+
+        for key, value in node.get("inputs", {}).items():
+            if key not in allowed:
+                # autogrow 的扁平子键，例如 images.image_1
+                matched = False
+                for base_key, prefix in autogrow.items():
+                    if key.startswith(f"{base_key}.") and (
+                        not prefix or key[len(base_key) + 1:].startswith(prefix)
+                    ):
+                        matched = True
+                        break
+                if matched:
+                    continue
+                problems.append(
+                    f"节点 {node_id} ({class_type}): 输入名 {key!r} 不存在。"
+                    f"合法输入：{sorted(allowed)}"
+                )
+                continue
+            # 链接必须形如 [node_id, slot]
+            if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str):
+                target = value[0]
+                if target not in graph:
+                    problems.append(f"节点 {node_id} ({class_type}): 指向不存在的节点 {target!r}")
+                elif target == node_id:
+                    problems.append(f"节点 {node_id} ({class_type}): 自引用")
+
+    return problems
+
+
+def graph_summary(graph: Mapping[str, Any]) -> str:
+    """把 API 图压成一行行可读摘要，方便贴进 issue 或日志。"""
+    lines = []
+    for node_id in sorted(graph, key=lambda x: int(x) if x.isdigit() else 0):
+        node = graph[node_id]
+        inputs = node.get("inputs", {})
+        rendered = []
+        for key, value in inputs.items():
+            if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str):
+                rendered.append(f"{key}=<{value[0]}:{value[1]}>")
+            else:
+                text = repr(value)
+                if len(text) > 70:
+                    text = text[:67] + "..."
+                rendered.append(f"{key}={text}")
+        lines.append(f"  {node_id:>3} {node.get('class_type'):<32} " + ", ".join(rendered))
+    return "\n".join(lines)
+
+
+def iter_output_nodes(graph: Mapping[str, Any], class_types: Iterable[str]) -> list[str]:
+    """找出图里指定类型的输出节点 id（用于从 history 里定位产物）。"""
+    wanted = set(class_types)
+    return [nid for nid, node in graph.items() if node.get("class_type") in wanted]
