@@ -107,16 +107,30 @@ MODELS: tuple[ModelFile, ...] = (
     ),
     ModelFile(
         key="video_unet",
-        filename="minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors",
+        filename="minimax_h3_fl2va_pruned_w6a8.safetensors",
         subdir="diffusion_models",
-        size_bytes=16394399864,
-        sha256="9fca42ce867187e2e0ba7e7ad451e5dfe03cb5c0fee10926c730b3c4338ce05b",
-        purpose="视频主模型（FastH3 VSA 4 步蒸馏 W4A8），图生视频 + 原生音频",
-        # 注意：这是社区仓库，不是 Comfy-Org 官方发布。ModelScope 无镜像。
-        hf_repo="berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8",
-        hf_path="minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors",
-        ms_repo=None,
-        ms_path=None,
+        size_bytes=15983746636,
+        sha256="ac746a2e41628ab25afd44d2b22a7fab8d7e66cd07a01bf89ed9d74b0d3f0c35",
+        purpose="视频主模型（官方 w6a8 量化），配合下面的 8 步 Turbo LoRA 跑少步数采样",
+        # 官方 README 说「能用 cu130 就优先 int8_convrot」。本机是 8GB 卡 + 16GB 内存，
+        # int8 版大 4.6 GiB，权重换页会把采样拖垮，所以选 w6a8。
+        # 两个源（HF / ModelScope）字节数与 sha256 都已交叉核对。
+        hf_repo="Comfy-Org/MiniMax-H3",
+        hf_path="diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+        ms_repo="Comfy-Org/MiniMax-H3",
+        ms_path="diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors",
+    ),
+    ModelFile(
+        key="video_lora",
+        filename="minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+        subdir="loras",
+        size_bytes=1956193000,
+        sha256="2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e",
+        purpose="8 步 Turbo LoRA：把视频主模型的 20 步压到 8 步",
+        hf_repo="Comfy-Org/MiniMax-H3",
+        hf_path="loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+        ms_repo="Comfy-Org/MiniMax-H3",
+        ms_path="loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
     ),
     ModelFile(
         key="video_vae",
@@ -144,15 +158,15 @@ MODELS: tuple[ModelFile, ...] = (
     ),
 )
 
-#: 可选：官方 INT8 视频主模型 + 4 步 Turbo LoRA（替代上面的社区 w4a8 版）
+#: 可选：视频主模型的备选量化版本 + 4 步 Turbo LoRA
 MODELS_OFFICIAL_VIDEO: tuple[ModelFile, ...] = (
     ModelFile(
-        key="video_unet_official",
+        key="video_unet_int8",
         filename="minimax_h3_fl2va_pruned_int8_convrot.safetensors",
         subdir="diffusion_models",
         size_bytes=20970379616,
         sha256="e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a",
-        purpose="视频主模型（官方 INT8 版），配合下面的 4 步 Turbo LoRA 使用",
+        purpose="视频主模型（官方 INT8 版），比 w6a8 大 4.6 GiB 但精度更好",
         hf_repo="Comfy-Org/MiniMax-H3",
         hf_path="diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
         ms_repo="Comfy-Org/MiniMax-H3",
@@ -164,11 +178,24 @@ MODELS_OFFICIAL_VIDEO: tuple[ModelFile, ...] = (
         subdir="loras",
         size_bytes=1956192992,
         sha256="c396a9a06f58399e9df9754b18299818d84a2ddd371724ba48fe4a41221437dc",
-        purpose="4 步 Turbo LoRA（官方路线专用）",
+        purpose="4 步 Turbo LoRA（文件名带 768p，是按 768p 短边训的）",
         hf_repo="Comfy-Org/MiniMax-H3",
         hf_path="loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
         ms_repo="Comfy-Org/MiniMax-H3",
         ms_path="loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+    ),
+    ModelFile(
+        key="video_unet_community_w4a8",
+        filename="minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors",
+        subdir="diffusion_models",
+        size_bytes=16394399864,
+        sha256="9fca42ce867187e2e0ba7e7ad451e5dfe03cb5c0fee10926c730b3c4338ce05b",
+        purpose="社区 4 步蒸馏权重（自带 4 步能力，不挂 LoRA）。"
+               "只有 HF 社区仓库有，ModelScope 无镜像，走美国 CDN 实测只有 0.03~0.34 MB/s",
+        hf_repo="berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8",
+        hf_path="minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors",
+        ms_repo=None,
+        ms_path=None,
     ),
 )
 

@@ -173,10 +173,15 @@ def check_models(report: DoctorReport, settings: Settings) -> None:
     ]
     if optional_missing:
         report.add(
-            "官方视频模型(可选)", OK, "未安装（用社区 w4a8 4 步版即可）",
+            "可选备选模型", OK,
+            "未安装：" + "、".join(m.key for m in MODELS_OFFICIAL_VIDEO
+                                  if not settings.model_path(m).is_file()),
+            "可选：int8 量化主模型（精度更高但大 4.6 GiB）、"
+            "4 步 Turbo LoRA、社区 4 步蒸馏权重（无 ModelScope 镜像，下载极慢）。"
+            "默认路线不需要它们。",
         )
     else:
-        report.add("官方视频模型(可选)", OK, "已安装")
+        report.add("可选备选模型", OK, "已安装")
 
 
 def _nearest_existing(path: Path) -> Path:
@@ -194,6 +199,14 @@ def _nearest_existing(path: Path) -> Path:
 
 
 def check_disk(report: DoctorReport, settings: Settings) -> None:
+    """检查磁盘空间。
+
+    **模型盘和产物盘是两回事**：本项目 ``C:\\ComfyUI\\models`` 是指向 D: 的 junction，
+    但产物（``work/``、成片）写在 C:。所以分开看：
+
+    * 模型盘：只在「还有模型没下齐」时才要求空间
+    * 产物盘：模型下齐后只需要给产物留地方
+    """
     root = settings.models_root
     probe = _nearest_existing(root)
     try:
@@ -203,15 +216,48 @@ def check_disk(report: DoctorReport, settings: Settings) -> None:
         return
 
     free_gib = usage.free / GIB
-    need_gib = TOTAL_MODEL_BYTES / GIB + 8  # 模型 + 运行环境 + 产物
-    detail = f"{probe} 剩余 {free_gib:.1f} GiB（需要 ≈{need_gib:.1f} GiB）"
-    if free_gib < need_gib:
+
+    # 分两种情况：
+    # * 模型还没下齐 -> 需要「还要下的部分 + 运行环境 + 产物」的空间
+    # * 模型已就位   -> 只需要给产物留空间（模型已经占掉了大头）
+    missing_bytes = 0
+    for model in MODELS:
+        path = settings.model_path(model)
+        if not path.is_file() or path.stat().st_size != model.size_bytes:
+            missing_bytes += model.size_bytes
+
+    if missing_bytes:
+        need_gib = missing_bytes / GIB + 8
+        detail = f"{probe} 剩余 {free_gib:.1f} GiB（还需 ≈{need_gib:.1f} GiB）"
+        if free_gib < need_gib:
+            report.add(
+                "磁盘空间", FAIL, detail,
+                "腾出空间，或把 models 目录指向另一个盘（见 docs/05 本机适配报告.md §2）。",
+            )
+        elif free_gib < need_gib * 1.3:
+            report.add("磁盘空间", WARN, detail, "余量偏紧，跑之前建议再清几个 GB。")
+        else:
+            report.add("磁盘空间", OK, detail)
+        return
+
+    # 模型都齐了。产物写到 work/ 所在的盘，不一定是模型盘。
+    work_probe = _nearest_existing(settings.work_dir)
+    try:
+        work_free = shutil.disk_usage(work_probe).free / GIB
+    except OSError:
+        work_free = free_gib
+
+    need_gib = 5.0
+    detail = (f"模型盘 {probe} 剩 {free_gib:.1f} GiB；"
+              f"产物盘 {work_probe} 剩 {work_free:.1f} GiB（产物需 ≈{need_gib:.1f} GiB）")
+    if work_free < 1.0:
         report.add(
             "磁盘空间", FAIL, detail,
-            "腾出空间，或把 models 目录指向另一个盘（见 docs/05 本机适配报告.md §2）。",
+            "产物空间不足。注意：删掉的大文件若进了回收站，同盘并不会释放空间，"
+            "需要清空回收站。",
         )
-    elif free_gib < need_gib * 1.3:
-        report.add("磁盘空间", WARN, detail, "余量偏紧，跑之前建议再清几个 GB。")
+    elif work_free < need_gib:
+        report.add("磁盘空间", WARN, detail, "余量偏紧，够用但别再下大文件。")
     else:
         report.add("磁盘空间", OK, detail)
 
@@ -337,24 +383,42 @@ def check_gpu(report: DoctorReport) -> None:
 
 
 def check_ffmpeg(report: DoctorReport) -> None:
-    exe = shutil.which("ffmpeg")
-    probe = shutil.which("ffprobe")
-    if exe and probe:
-        try:
-            out = subprocess.run(
-                [exe, "-version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", timeout=20,
-            ).stdout.splitlines()
-            version = out[0] if out else ""
-        except Exception:  # noqa: BLE001
-            version = ""
-        report.add("ffmpeg", OK, version[:60])
+    """检查 ffmpeg。
+
+    **不能只看 PATH**：ffmpeg 常常装在 ``C:\\ffmpeg\\`` 这种不在 PATH 的目录里，
+    ``imageio-ffmpeg`` 还会在 wheel 里自带一份静态二进制。
+    这里复用 :func:`h3.assemble.find_ffmpeg` 的定位逻辑，和合成阶段保持一致。
+
+    **ffprobe 是可选的**：本机只装了 ffmpeg，没装 ffprobe。
+    ``h3 assemble`` 会自动退回解析 ``ffmpeg -i`` 的输出，功能不受影响。
+    """
+    from . import assemble
+
+    try:
+        exe = assemble.find_ffmpeg()
+    except assemble.FfmpegError as exc:
+        report.add(
+            "ffmpeg", FAIL, "未安装（合成阶段必需）",
+            "winget install --id Gyan.FFmpeg -e --accept-package-agreements "
+            "--accept-source-agreements，然后重开终端；"
+            "或者 pip install imageio-ffmpeg（自带静态版）",
+        )
         return
-    report.add(
-        "ffmpeg", FAIL, "未安装（合成阶段必需）",
-        "winget install --id Gyan.FFmpeg -e --accept-package-agreements "
-        "--accept-source-agreements，然后重开终端",
-    )
+
+    try:
+        out = subprocess.run(
+            [exe, "-version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", timeout=20,
+        ).stdout.splitlines()
+        version = out[0] if out else ""
+    except Exception:  # noqa: BLE001
+        version = ""
+
+    probe = assemble.find_ffprobe()
+    detail = version[:60]
+    if not probe:
+        detail += "（无 ffprobe，合成会自动退回解析 ffmpeg -i，不影响）"
+    report.add("ffmpeg", OK, detail)
 
 
 def check_dirs(report: DoctorReport, settings: Settings) -> None:

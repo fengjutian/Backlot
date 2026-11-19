@@ -70,18 +70,30 @@ $Models = @(
     },
     [PSCustomObject]@{
         Id = 4; Key = "video_unet"
-        Purpose = "视频主模型 FastH3 VSA 4 步蒸馏 (W4A8)  [社区仓库]"
+        Purpose = "视频主模型 (官方 w6a8 量化)  [Comfy-Org 官方发布]"
         Subdir = "diffusion_models"
-        File = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
-        Size = 16394399864
-        Sha256 = "9fca42ce867187e2e0ba7e7ad451e5dfe03cb5c0fee10926c730b3c4338ce05b"
-        MsRepo = ""      # ModelScope 无镜像
-        MsPath = ""
-        HfRepo = "berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8"
-        HfPath = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
+        File = "minimax_h3_fl2va_pruned_w6a8.safetensors"
+        Size = 15983746636
+        Sha256 = "ac746a2e41628ab25afd44d2b22a7fab8d7e66cd07a01bf89ed9d74b0d3f0c35"
+        MsRepo = "Comfy-Org/MiniMax-H3"
+        MsPath = "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors"
+        HfRepo = "Comfy-Org/MiniMax-H3"
+        HfPath = "diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors"
     },
     [PSCustomObject]@{
-        Id = 5; Key = "video_vae"
+        Id = 5; Key = "video_lora"
+        Purpose = "8 步 Turbo LoRA (视频主模型 20 步 -> 8 步)"
+        Subdir = "loras"
+        File = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+        Size = 1956193000
+        Sha256 = "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e"
+        MsRepo = "Comfy-Org/MiniMax-H3"
+        MsPath = "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+        HfRepo = "Comfy-Org/MiniMax-H3"
+        HfPath = "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+    },
+    [PSCustomObject]@{
+        Id = 6; Key = "video_vae"
         Purpose = "视频解码器 (视频+音频 latent VAE)"
         Subdir = "vae"
         File = "minimax_h3_video_vae_int8_convrot.safetensors"
@@ -93,7 +105,7 @@ $Models = @(
         HfPath = "vae/minimax_h3_video_vae_int8_convrot.safetensors"
     },
     [PSCustomObject]@{
-        Id = 6; Key = "audio_vae"
+        Id = 7; Key = "audio_vae"
         Purpose = "音频解码器"
         Subdir = "vae"
         File = "minimax_h3_audio_vae_fp32.safetensors"

@@ -53,6 +53,13 @@ class Shot:
     video_prompt: str
     refs: tuple[str, ...] = ()
     note: str = ""
+    #: 镜头开头的「定格秒数」。0 表示不定格。
+    #:
+    #: H3 画出来的片名只在**第一帧**是完整的（实测「空山劍影」墨书在前 12 帧
+    #: 由浓转淡，第 13 帧起消失）。直接进片，标题只闪 0.5s，根本来不及读。
+    #: 定格一小段再走镜头，能把标题的可读时长拉到 1s 上下——
+    #: 而且定格帧和第 0 帧**完全相同**，所以定格结束的瞬间画面毫无跳变。
+    head_freeze: float = 0.0
 
     @property
     def end(self) -> float:
@@ -543,7 +550,10 @@ SHOTS: tuple[Shot, ...] = (
         note=(
             "左上角竖排墨书「空山劍影」写进提示词让模型一起画。"
             "若字形不理想，见 docs/04 踩坑与排错手册.md §4 的兜底方案。"
+            "实测：墨书只在前 12 帧由浓转淡，第 13 帧起消失，"
+            "所以开头定格 0.6s（head_freeze），把标题可读时长拉到约 1.15s。"
         ),
+        head_freeze=0.6,
         prompt=(
             "Extreme wide static shot, the same woman from {P1} seen from behind, the conical "
             "bamboo hat back on her head, walking slowly away along the bamboo corridor and "

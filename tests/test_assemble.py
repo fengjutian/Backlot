@@ -78,6 +78,205 @@ def test_trim_cmd_no_extra_input_when_audio_present(tmp_path: Path):
 
 
 # --------------------------------------------------------------------------
+# 画幅裁切
+# --------------------------------------------------------------------------
+
+
+def test_crop_to_aspect_trims_width_for_wide_source():
+    """1216x512（2.375:1）裁到 2.35:1 应该是 1204x512。"""
+    assert assemble.crop_to_aspect(1216, 512, 2.35) == (1204, 512)
+
+
+def test_crop_to_aspect_trims_height_for_tall_source():
+    assert assemble.crop_to_aspect(512, 1216, 2.35) == (512, 218)
+
+
+def test_crop_to_aspect_always_even_dimensions():
+    """yuv420p 要求宽高都是偶数。"""
+    for src in [(1216, 512), (512, 1216), (1000, 400), (333, 777)]:
+        size = assemble.crop_to_aspect(src[0], src[1], 2.35)
+        assert size is not None
+        assert size[0] % 2 == 0 and size[1] % 2 == 0
+
+
+def test_crop_to_aspect_never_upscales():
+    """只裁不拉：目标尺寸必须小于等于原尺寸。"""
+    for src in [(1216, 512), (512, 1216), (1920, 800)]:
+        size = assemble.crop_to_aspect(src[0], src[1], 2.35)
+        assert size is not None
+        assert size[0] <= src[0] and size[1] <= src[1]
+
+
+def test_crop_to_aspect_keeps_closest_even_ratio():
+    """裁完的画幅要尽量贴近目标值。"""
+    size = assemble.crop_to_aspect(1216, 512, 2.35)
+    assert size is not None
+    assert abs(size[0] / size[1] - 2.35) < 0.005
+
+
+def test_crop_to_aspect_returns_none_when_already_matching():
+    assert assemble.crop_to_aspect(1204, 512, 1204 / 512) is None
+
+
+def test_crop_to_aspect_disabled():
+    assert assemble.crop_to_aspect(1216, 512, None) is None
+    assert assemble.crop_to_aspect(1216, 512, 0) is None
+    assert assemble.crop_to_aspect(0, 0, 2.35) is None
+
+
+def test_build_crop_filter_centers_the_crop():
+    """裁掉的部分要平均分到两侧，不能只切右边。"""
+    f = assemble.build_crop_filter(1216, 512, 2.35)
+    assert f == "crop=1204:512:6:0"
+
+
+def test_build_crop_filter_returns_none_without_crop():
+    assert assemble.build_crop_filter(1216, 512, None) is None
+
+
+def test_trim_cmd_with_crop_adds_vf(tmp_path: Path):
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=1.0, has_audio_stream=True, crop="crop=1204:512:6:0",
+    )
+    assert cmd[cmd.index("-vf") + 1] == "crop=1204:512:6:0"
+
+
+def test_trim_cmd_without_crop_has_no_vf(tmp_path: Path):
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=1.0, has_audio_stream=True,
+    )
+    assert "-vf" not in cmd
+
+
+def test_default_aspect_is_235():
+    assert assemble.DEFAULT_ASPECT == 2.35
+
+
+# --------------------------------------------------------------------------
+# 音频响度归一化
+# --------------------------------------------------------------------------
+
+
+def test_plan_audio_gain_raises_quiet_material():
+    """-50 LUFS 的空山风声要抬起来。"""
+    gain = assemble.plan_audio_gain(-50.6, target_lufs=-20.0)
+    assert gain > 0
+
+
+def test_plan_audio_gain_respects_max_cap():
+    """抬太多会把 VAE 底噪放大成嘶嘶声，所以有上限。"""
+    gain = assemble.plan_audio_gain(-90.0, target_lufs=-20.0, max_gain=20.0)
+    assert gain == 20.0
+
+
+def test_plan_audio_gain_respects_min_cap():
+    """够响的段落最多压 3 dB，动态反差要留住。"""
+    gain = assemble.plan_audio_gain(-5.0, target_lufs=-20.0, min_gain=-3.0)
+    assert gain == -3.0
+
+
+def test_plan_audio_gain_keeps_relative_dynamics():
+    """安静段抬得多、响段抬得少——不能拉平。"""
+    quiet = assemble.plan_audio_gain(-50.0, target_lufs=-20.0, max_gain=20.0)
+    loud = assemble.plan_audio_gain(-25.0, target_lufs=-20.0, max_gain=20.0)
+    assert quiet > loud
+
+
+def test_plan_audio_gain_disabled():
+    assert assemble.plan_audio_gain(-50.0, target_lufs=None) == 0.0
+    assert assemble.plan_audio_gain(-50.0, target_lufs=0) == 0.0
+
+
+def test_plan_audio_gain_unknown_measurement():
+    """测不出响度（静音轨）就不动它。"""
+    assert assemble.plan_audio_gain(None, target_lufs=-20.0) == 0.0
+
+
+def test_trim_cmd_with_gain_adds_af(tmp_path: Path):
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=1.0, has_audio_stream=True, audio_gain_db=12.5,
+    )
+    assert cmd[cmd.index("-af") + 1] == "volume=12.50dB"
+
+
+def test_trim_cmd_without_gain_has_no_af(tmp_path: Path):
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=1.0, has_audio_stream=True,
+    )
+    assert "-af" not in cmd
+
+
+# --------------------------------------------------------------------------
+# 开头定格（head_freeze）
+# --------------------------------------------------------------------------
+
+
+def test_trim_cmd_head_freeze_adds_tpad(tmp_path: Path):
+    """开头定格要用 tpad 克隆第一帧。"""
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=2.5, has_audio_stream=True, head_freeze=0.6,
+    )
+    vf = cmd[cmd.index("-vf") + 1]
+    assert "tpad=start_mode=clone:start_duration=0.600" in vf
+
+
+def test_trim_cmd_without_head_freeze_has_no_tpad(tmp_path: Path):
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=2.5, has_audio_stream=True,
+    )
+    assert "-vf" not in cmd or "tpad" not in cmd[cmd.index("-vf") + 1]
+
+
+def test_trim_cmd_combines_crop_and_head_freeze(tmp_path: Path):
+    """裁切和定格要在同一条 -vf 链上，顺序是「先裁后垫」。"""
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=2.5, has_audio_stream=True,
+        crop="crop=1204:512:6:0", head_freeze=0.6,
+    )
+    vf = cmd[cmd.index("-vf") + 1]
+    assert vf.index("crop=") < vf.index("tpad=")
+    assert vf.count(",") == 1
+
+
+def test_only_s09_has_head_freeze():
+    """只有片名镜头需要定格——定格是给墨书标题留出可读时间的。"""
+    freezes = {s.id: s.head_freeze for s in plan.SHOTS if s.head_freeze}
+    assert freezes == {"S09": 0.6}
+
+
+def test_head_freeze_does_not_change_total_duration():
+    """定格是「多出来的画面」，不是「加长镜头」——总时长必须还是 20s。"""
+    assert round(sum(s.duration for s in plan.SHOTS), 3) == 20.0
+    assert plan.TOTAL_DURATION == 20.0
+
+
+def test_fade_cmd_has_limiter():
+    """限幅必须排在淡入淡出之后，兜住抬增益可能带来的峰值。"""
+    cmd = assemble.build_fade_cmd(
+        ffmpeg="ffmpeg", src=Path("m.mp4"), dest=Path("o.mp4"),
+        total_duration=20.0, fade_in=0.5, fade_out=0.5,
+    )
+    audio_filter = cmd[cmd.index("-af") + 1]
+    assert "alimiter" in audio_filter
+    assert audio_filter.index("afade=t=in") < audio_filter.index("alimiter")
+
+
+def test_fade_cmd_limiter_can_be_disabled():
+    cmd = assemble.build_fade_cmd(
+        ffmpeg="ffmpeg", src=Path("m.mp4"), dest=Path("o.mp4"),
+        total_duration=20.0, fade_in=0.5, fade_out=0.5, limiter="",
+    )
+    assert "alimiter" not in cmd[cmd.index("-af") + 1]
+
+
+# --------------------------------------------------------------------------
 # 拼接命令
 # --------------------------------------------------------------------------
 

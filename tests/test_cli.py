@@ -54,8 +54,9 @@ def test_substitute_pictures_leaves_unknown_placeholder():
 # --------------------------------------------------------------------------
 
 
-def test_model_registry_has_six_required_files():
-    assert len(MODELS) == 6
+def test_model_registry_has_seven_required_files():
+    """7 个必装文件：文本编码器 + 生图主模型 + 生图 VAE + 视频主模型 + Turbo LoRA + 2 个 VAE。"""
+    assert len(MODELS) == 7
 
 
 def test_model_sizes_are_exact_and_unique():
@@ -67,9 +68,10 @@ def test_model_sizes_are_exact_and_unique():
         assert model.sha256 == model.sha256.lower()
 
 
-def test_total_model_bytes_matches_45_84_gib():
-    assert TOTAL_MODEL_BYTES / GIB == pytest.approx(45.84, abs=0.01)
-    assert TOTAL_MODEL_BYTES == 49216162249
+def test_total_model_bytes_matches_47_28_gib():
+    """换源到官方 w6a8 + Turbo LoRA 之后的总量。"""
+    assert TOTAL_MODEL_BYTES / GIB == pytest.approx(47.28, abs=0.01)
+    assert TOTAL_MODEL_BYTES == 50761702021
 
 
 def test_every_model_has_at_least_one_download_url():
@@ -80,11 +82,21 @@ def test_every_model_has_at_least_one_download_url():
 
 
 def test_community_model_lacks_modelscope_mirror():
-    """第 4 个文件来自社区仓库，ModelScope 没有镜像——脚本要能处理这种情况。"""
-    community = MODEL_BY_KEY["video_unet"]
+    """社区 4 步蒸馏权重 ModelScope 没有镜像——脚本要能处理这种情况。
+
+    它已经从「必装」降级成「可选备选」：实测那个文件走美国 CDN 只有
+    0.03~0.34 MB/s，官方 ModelScope 路线是 14~18 MB/s。
+    """
+    community = MODEL_BY_KEY["video_unet_community_w4a8"]
     assert community.ms_url() is None
     assert community.hf_url() is not None
     assert community.hf_repo.startswith("berryber09/")
+
+
+def test_video_route_is_fully_on_modelscope():
+    """视频链路的每个文件都必须有 ModelScope 镜像，否则下载会卡死。"""
+    for key in ("text_encoder", "video_unet", "video_lora", "video_vae", "audio_vae"):
+        assert MODEL_BY_KEY[key].ms_url() is not None
 
 
 def test_official_models_are_on_modelscope():
@@ -160,7 +172,7 @@ def test_models_json_output(capsys):
     assert cli.main(["models", "--json"]) == 0
     out = capsys.readouterr().out
     payload = json.loads(out[out.index("["):])
-    assert len(payload) == 6
+    assert len(payload) == 7
     assert payload[0]["sha256"]
 
 
@@ -175,7 +187,10 @@ def test_dump_graph_video(capsys):
     assert cli.main(["dump-graph"]) == 0
     out = capsys.readouterr().out
     assert "MiniMaxH3ImageToVideo" in out
-    assert "shift_video" in out
+    # 官方路线：UNET -> Turbo LoRA -> AttentionBackend
+    assert "LoraLoaderModelOnly" in out
+    assert "ModelAttentionBackend" in out
+    assert "minimax_h3_fl2v_turbo_8step" in out
 
 
 # --------------------------------------------------------------------------
@@ -204,12 +219,41 @@ def test_help_works():
     assert "doctor" in proc.stdout
 
 
-def test_output_is_valid_utf8():
-    """Windows 控制台编码容易把中文输出搞坏，这里守住 UTF-8。"""
+def test_output_chinese_is_not_mangled():
+    """中文输出必须**按终端会用的编码**写出，不能变成一串问号。
+
+    契约不是「永远是 UTF-8」，而是「**终端用哪个编码解码，CLI 就用哪个编码写**」：
+
+    * 中文 Windows 控制台代码页 936 -> CLI 写 GBK，终端按 GBK 解，中文完好；
+    * ``chcp 65001`` 之后 -> CLI 写 UTF-8，终端按 UTF-8 解，中文完好。
+
+    写死 UTF-8 才是那个真正的 bug：终端按 GBK 解 UTF-8，中文全成「??」。
+    """
+    from h3 import console
+
     proc = subprocess.run(
         [sys.executable, "-m", "h3", "plan"],
-        cwd=str(ROOT), capture_output=True, encoding="utf-8",
-        errors="replace", timeout=120,
+        cwd=str(ROOT), capture_output=True, timeout=120,
     )
     assert proc.returncode == 0
-    assert "空山剑影" in proc.stdout
+    raw = proc.stdout
+
+    candidates = []
+    for name in (console.pick_io_encoding(), "utf-8", "gbk", "cp936"):
+        if name and name not in candidates:
+            candidates.append(name)
+
+    decoded = None
+    for name in candidates:
+        try:
+            text = raw.decode(name)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        if "空山剑影" in text:
+            decoded = (name, text)
+            break
+
+    assert decoded is not None, (
+        f"中文输出在所有候选编码里都解不出来：{candidates}；"
+        f"原始字节前 120 个：{raw[:120]!r}"
+    )

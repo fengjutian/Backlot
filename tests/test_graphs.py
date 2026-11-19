@@ -94,118 +94,160 @@ def test_image_graph_rejects_bad_resolution(width, height):
 # --------------------------------------------------------------------------
 
 
-def test_video_graph_structure():
-    graph = graphs.build_video_graph(
+def _vgraph(**kw):
+    base = dict(
         prompt="p", width=1216, height=512, length=73, noise_seed=3001,
         first_frame="S01.png", filename_prefix="video/S01",
     )
-    assert graph["2"]["class_type"] == "MiniMaxH3SigmaShift"
+    base.update(kw)
+    return graphs.build_video_graph(**base)
+
+
+def test_video_graph_structure():
+    graph = _vgraph()
+    assert graph["1"]["class_type"] == "UNETLoader"
+    assert graph["2"]["class_type"] == "LoraLoaderModelOnly"
     assert graph["3"]["class_type"] == "ModelAttentionBackend"
-    assert graph["9"]["class_type"] == "MiniMaxH3ImageToVideo"
-    assert graph["11"]["class_type"] == "RandomNoise"
-    assert graph["12"]["class_type"] == "KSamplerSelect"
-    assert graph["13"]["class_type"] == "BasicScheduler"
-    assert graph["14"]["class_type"] == "SamplerCustomAdvanced"
-    assert graph["15"]["class_type"] == "VAEDecode"
-    assert graph["16"]["class_type"] == "VAEDecodeAudio"
-    assert graph["17"]["class_type"] == "CreateVideo"
-    assert graph["18"]["class_type"] == "SaveVideo"
+    assert graph["5"]["class_type"] == "CLIPLoader"
+    assert graph["10"]["class_type"] == "MiniMaxH3ImageToVideo"
+    assert graph["11"]["class_type"] == "BasicGuider"
+    assert graph["12"]["class_type"] == "RandomNoise"
+    assert graph["13"]["class_type"] == "KSamplerSelect"
+    assert graph["14"]["class_type"] == "BasicScheduler"
+    assert graph["15"]["class_type"] == "SamplerCustomAdvanced"
+    assert graph["16"]["class_type"] == "VAEDecode"
+    assert graph["17"]["class_type"] == "VAEDecodeAudio"
+    assert graph["18"]["class_type"] == "CreateVideo"
+    assert graph["19"]["class_type"] == "SaveVideo"
+
+
+def test_video_graph_without_lora():
+    """不挂 LoRA 时（基座跑 20 步），图里不该有 LoraLoaderModelOnly。"""
+    graph = _vgraph(lora_name=None)
+    assert all(n["class_type"] != "LoraLoaderModelOnly" for n in graph.values())
+    # 模型链只剩 UNET -> AttentionBackend
+    assert graph["2"]["class_type"] == "ModelAttentionBackend"
+    assert graph["2"]["inputs"]["model"] == ["1", 0]
+
+
+def test_video_graph_without_attention_backend():
+    graph = _vgraph(attention=None)
+    assert all(n["class_type"] != "ModelAttentionBackend" for n in graph.values())
+
+
+def test_video_graph_with_sigma_shift():
+    """社区权重路线要显式接 MiniMaxH3SigmaShift。"""
+    graph = _vgraph(sigma_shift=True)
+    shifts = [n for n in graph.values() if n["class_type"] == "MiniMaxH3SigmaShift"]
+    assert len(shifts) == 1
+    inputs = shifts[0]["inputs"]
+    assert inputs["shift_video"] == 12.0
+    assert inputs["shift_audio"] == 3.0
+    assert "shift" not in inputs
 
 
 def test_sigma_shift_key_names():
     """API 键名是 shift_video / shift_audio，不是 shift。"""
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=3001,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    shift = graph["2"]["inputs"]
+    graph = _vgraph(sigma_shift=True)
+    node = next(n for n in graph.values() if n["class_type"] == "MiniMaxH3SigmaShift")
+    shift = node["inputs"]
     assert shift["shift_video"] == 12.0
     assert shift["shift_audio"] == 3.0
     assert "shift" not in shift
 
 
 def test_attention_backend_key_name():
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=3001,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["3"]["inputs"]["attention"] == "comfy kitchen attention"
+    graph = _vgraph()
+    node = next(n for n in graph.values() if n["class_type"] == "ModelAttentionBackend")
+    assert node["inputs"]["attention"] == "comfy kitchen attention"
+
+
+def test_lora_loader_key_names():
+    """LoraLoaderModelOnly 的键是 lora_name / strength_model。"""
+    graph = _vgraph()
+    assert graph["2"]["inputs"]["lora_name"] == graphs.VIDEO_LORA_8STEP
+    assert graph["2"]["inputs"]["strength_model"] == 1.0
+    assert graph["2"]["inputs"]["model"] == ["1", 0]
+
+
+def test_model_chain_is_serial():
+    """模型链必须是 UNET -> LoRA -> Attention -> Scheduler/Guider。"""
+    graph = _vgraph()
+    assert graph["2"]["inputs"]["model"] == ["1", 0]
+    assert graph["3"]["inputs"]["model"] == ["2", 0]
+    assert graph["11"]["inputs"]["model"] == ["3", 0]
+    assert graph["14"]["inputs"]["model"] == ["3", 0]
 
 
 def test_random_noise_key_is_noise_seed():
     """RandomNoise 的键是 noise_seed，不是 seed。"""
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=3001,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["11"]["inputs"] == {"noise_seed": 3001}
+    graph = _vgraph()
+    assert graph["12"]["inputs"] == {"noise_seed": 3001}
 
 
 def test_video_sampler_params():
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=3001,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["12"]["inputs"]["sampler_name"] == "res_multistep"
-    sched = graph["13"]["inputs"]
+    graph = _vgraph()
+    assert graph["13"]["inputs"]["sampler_name"] == "res_multistep"
+    sched = graph["14"]["inputs"]
     assert sched["scheduler"] == "simple"
-    assert sched["steps"] == 4
+    assert sched["steps"] == 8
     assert sched["denoise"] == 1.0
-    assert graph["17"]["inputs"]["fps"] == 24
+    assert graph["18"]["inputs"]["fps"] == 24
+
+
+def test_steps_can_be_overridden():
+    """4 步 LoRA 要配 4 步采样。"""
+    graph = _vgraph(steps=4)
+    assert graph["14"]["inputs"]["steps"] == 4
 
 
 def test_video_graph_uses_separate_video_and_audio_vae():
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=3001,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["5"]["inputs"]["vae_name"] == graphs.VIDEO_VAE
-    assert graph["6"]["inputs"]["vae_name"] == graphs.AUDIO_VAE
+    graph = _vgraph()
+    assert graph["6"]["inputs"]["vae_name"] == graphs.VIDEO_VAE
+    assert graph["7"]["inputs"]["vae_name"] == graphs.AUDIO_VAE
     # 视频 VAE 喂给图像解码与 I2V，音频 VAE 喂给音频解码
-    assert graph["9"]["inputs"]["vae"] == ["5", 0]
-    assert graph["16"]["inputs"]["vae"] == ["6", 0]
+    assert graph["10"]["inputs"]["vae"] == ["6", 0]
+    assert graph["17"]["inputs"]["vae"] == ["7", 0]
 
 
 @pytest.mark.parametrize("length", [39, 56, 73, 5, 22, 90])
 def test_video_graph_accepts_17k5_lengths(length):
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=length, noise_seed=1,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["9"]["inputs"]["length"] == length
+    graph = _vgraph(length=length)
+    assert graph["10"]["inputs"]["length"] == length
 
 
 @pytest.mark.parametrize("length", [40, 24, 0, 100])
 def test_video_graph_rejects_bad_length(length):
     with pytest.raises(ValueError):
-        graphs.build_video_graph(
-            prompt="p", width=1216, height=512, length=length, noise_seed=1,
-            first_frame="S01.png", filename_prefix="v",
-        )
+        _vgraph(length=length)
 
 
 def test_last_frame_optional():
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=1,
-        first_frame="a.png", filename_prefix="v",
-    )
-    assert "last_frame" not in graph["9"]["inputs"]
+    graph = _vgraph()
+    assert "last_frame" not in graph["10"]["inputs"]
 
-    graph2 = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=1,
-        first_frame="a.png", last_frame="b.png", filename_prefix="v",
-    )
-    assert graph2["9"]["inputs"]["last_frame"] == ["8", 0]
+    graph2 = _vgraph(last_frame="b.png")
+    assert graph2["10"]["inputs"]["last_frame"] == ["9", 0]
 
 
 def test_sampler_uses_both_latent_outputs():
     """SamplerCustomAdvanced 的两个输出：0=视频 latent，1=音频 latent。"""
-    graph = graphs.build_video_graph(
-        prompt="p", width=1216, height=512, length=73, noise_seed=1,
-        first_frame="S01.png", filename_prefix="v",
-    )
-    assert graph["15"]["inputs"]["samples"] == ["14", 0]
-    assert graph["16"]["inputs"]["samples"] == ["14", 1]
+    graph = _vgraph()
+    assert graph["16"]["inputs"]["samples"] == ["15", 0]
+    assert graph["17"]["inputs"]["samples"] == ["15", 1]
+
+
+def test_create_video_sets_bit_depth_and_colorspace():
+    """官方模板固定 8bit + sRGB。"""
+    graph = _vgraph()
+    assert graph["18"]["inputs"]["bit_depth"] == 8
+    assert graph["18"]["inputs"]["color_space"] == "sRGB"
+
+
+def test_video_unet_is_modelscope_mirror():
+    """默认视频主模型必须在 ModelScope 有镜像（否则下载会卡死）。"""
+    assert graphs.VIDEO_UNET == "minimax_h3_fl2va_pruned_w6a8.safetensors"
+    assert graphs.VIDEO_LORA_8STEP.endswith("turbo_8step_v1.0_comfyui_bf16.safetensors")
 
 
 # --------------------------------------------------------------------------

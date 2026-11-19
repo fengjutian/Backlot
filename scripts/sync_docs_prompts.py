@@ -32,21 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from h3 import plan, prompts  # noqa: E402
+from h3 import console, plan, prompts  # noqa: E402
 
 
-def _force_utf8_stdio() -> None:
-    """Windows 控制台默认 GBK，中文会乱码。"""
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            try:
-                reconfigure(encoding="utf-8", errors="replace")
-            except (ValueError, OSError):
-                pass
-
-
-_force_utf8_stdio()
+console.configure_stdio()
 
 DOC = ROOT / "docs" / "03_创作方案与提示词全表.md"
 

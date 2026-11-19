@@ -111,3 +111,80 @@ def test_ffmpeg_parse_fallback_matches_ffprobe(tmp_path: pathlib.Path):
     without_probe = assemble.probe_duration(src, "", ffmpeg)
     assert abs(with_probe - without_probe) < 0.05
     assert assemble.has_audio(src, "", ffmpeg) is True
+
+
+def test_parse_fallback_reads_resolution(tmp_path: pathlib.Path):
+    """只装了 ffmpeg、没装 ffprobe 时，也必须能读出分辨率。"""
+    ffmpeg = _ffmpeg_or_skip()
+    src = _make_clip(ffmpeg, tmp_path / "a.mp4", 1.0, 440)
+    width, height = assemble.probe_dimensions(src, "", ffmpeg)
+    assert (width, height) == (1216, 512)
+
+
+def test_crop_changes_output_resolution(tmp_path: pathlib.Path):
+    """真的跑一遍 ffmpeg，确认裁切生效且画幅落到 2.35:1。"""
+    ffmpeg = _ffmpeg_or_skip()
+    src = _make_clip(ffmpeg, tmp_path / "src.mp4", 2.0, 440)
+    crop = assemble.build_crop_filter(1216, 512, 2.35)
+    assert crop is not None
+    dest = tmp_path / "cropped.mp4"
+    assemble.run(assemble.build_trim_cmd(
+        ffmpeg=ffmpeg, src=src, dest=dest, duration=1.0,
+        has_audio_stream=True, crop=crop,
+    ))
+    width, height = assemble.probe_dimensions(dest, assemble.find_ffprobe(), ffmpeg)
+    assert (width, height) == (1204, 512)
+    assert abs(width / height - 2.35) < 0.005
+
+
+def _make_tone(ffmpeg: str, dest: pathlib.Path, duration: float, gain_db: float) -> pathlib.Path:
+    """造一段指定电平的纯音，用来验证响度测量。"""
+    assemble.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}",
+        "-af", f"volume={gain_db}dB",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", str(dest),
+    ])
+    return dest
+
+
+def test_measure_loudness_finds_quiet_and_loud(tmp_path: pathlib.Path):
+    """能区分出「很轻」和「正常」的素材，差值要对得上。"""
+    ffmpeg = _ffmpeg_or_skip()
+    quiet = _make_tone(ffmpeg, tmp_path / "quiet.m4a", 3.0, -30.0)
+    loud = _make_tone(ffmpeg, tmp_path / "loud.m4a", 3.0, 0.0)
+
+    quiet_lufs = assemble.measure_loudness(quiet, ffmpeg)
+    loud_lufs = assemble.measure_loudness(loud, ffmpeg)
+    assert quiet_lufs is not None and loud_lufs is not None
+    # 30 dB 的电平差 ≈ 30 LU
+    assert 25 <= (loud_lufs - quiet_lufs) <= 35
+
+
+def test_measure_loudness_on_silent_track(tmp_path: pathlib.Path):
+    """纯静音测不出来时返回 None（而不是抛异常或返回 -inf）。"""
+    ffmpeg = _ffmpeg_or_skip()
+    silent = tmp_path / "silent.m4a"
+    assemble.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1.0",
+        "-c:a", "aac", str(silent),
+    ])
+    assert assemble.measure_loudness(silent, ffmpeg) is None
+
+
+def test_gain_actually_raises_loudness(tmp_path: pathlib.Path):
+    """给一段加 +18 dB，实测响度应该真的上去。"""
+    ffmpeg = _ffmpeg_or_skip()
+    src = _make_tone(ffmpeg, tmp_path / "src.m4a", 3.0, -30.0)
+    before = assemble.measure_loudness(src, ffmpeg)
+    assert before is not None
+
+    dest = tmp_path / "boosted.m4a"
+    assemble.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src), "-af", "volume=18dB", "-c:a", "aac", str(dest),
+    ])
+    after = assemble.measure_loudness(dest, ffmpeg)
+    assert after is not None
+    assert 15 <= (after - before) <= 21

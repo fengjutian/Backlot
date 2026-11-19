@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import assemble as assemble_mod
+from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, plan, runner
 from .client import ComfyClient, ComfyError
@@ -36,19 +37,15 @@ def _echo(message: str = "") -> None:
     print(message, flush=True)
 
 
-def _force_utf8_stdio() -> None:
-    """强制标准输出用 UTF-8。
+def _force_utf8_stdio() -> str:
+    """按控制台实际代码页配置标准输出，返回编码名。
 
-    Windows 控制台默认代码页可能是 936(GBK)，中文输出会变成乱码。
-    这里把 stdout/stderr 切成 UTF-8，PowerShell 7 与 Windows Terminal 都能正确显示。
+    **不能**写死 UTF-8：中文 Windows 的控制台默认代码页是 936(GBK)，
+    写死 UTF-8 会让终端按 GBK 解码，中文全变成「??」。
+
+    具体策略见 :mod:`h3.console`。想强制某个编码就设 ``H3_IO_ENCODING``。
     """
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            try:
-                reconfigure(encoding="utf-8", errors="replace")
-            except (ValueError, OSError):
-                pass
+    return console_mod.configure_stdio()
 
 
 def _make_logger(verbose: bool):
@@ -79,6 +76,25 @@ def _client(settings: Settings) -> ComfyClient:
             "--use-split-cross-attention --reserve-vram 1.5"
         )
     return client
+
+
+#: Turbo LoRA 的档位。步数必须跟 LoRA 配套。
+VIDEO_LORA_CHOICES = {
+    "8step": graphs.VIDEO_LORA_8STEP,
+    "4step": graphs.VIDEO_LORA_4STEP,
+    "none": None,
+}
+
+
+def _video_lora(choice: str) -> str | None:
+    """把 ``--video-lora`` 的档位名解析成实际文件名。"""
+    try:
+        return VIDEO_LORA_CHOICES[choice]
+    except KeyError:
+        raise SystemExit(
+            f"未知的 --video-lora 取值 {choice!r}，"
+            f"可选：{', '.join(VIDEO_LORA_CHOICES)}"
+        ) from None
 
 
 # --------------------------------------------------------------------------
@@ -209,7 +225,13 @@ def cmd_gen(args: argparse.Namespace) -> int:
         report = runner.run_videos(
             client, settings, only=only, skip=skip,
             resume=not args.force, seed_bump=args.seed_bump,
-            dry_run=args.dry_run, log=log,
+            dry_run=args.dry_run,
+            steps=args.video_steps,
+            lora_name=_video_lora(args.video_lora),
+            attention=(None if args.video_attention == "default"
+                       else args.video_attention),
+            sigma_shift=args.video_sigma_shift,
+            log=log,
         )
 
     _echo("")
@@ -272,6 +294,8 @@ def cmd_assemble(args: argparse.Namespace) -> int:
             settings.videos_dir, out,
             ffmpeg=args.ffmpeg, ffprobe=args.ffprobe,
             fade_in=args.fade_in, fade_out=args.fade_out,
+            aspect=args.aspect or None,
+            audio_target_lufs=args.audio_target_lufs or None,
             title=args.title, title_font=args.title_font,
             keep_temp=args.keep_temp, log=log,
         )
@@ -461,6 +485,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
     p.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
     p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
+    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
+                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
+    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
+                   help="视频 Turbo LoRA 档位：8step / 4step / none")
+    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
+                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
+    p.add_argument("--video-sigma-shift", action="store_true",
+                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
     p.set_defaults(func=cmd_gen)
 
     p = sub.add_parser("dump-graph", parents=[common], help="打印某个任务的 API 图")
@@ -474,6 +506,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ffprobe", help="ffprobe 可执行文件路径")
     p.add_argument("--fade-in", type=float, default=0.5, help="开头淡入秒数")
     p.add_argument("--fade-out", type=float, default=0.5, help="结尾淡出秒数")
+    p.add_argument("--aspect", type=float, default=assemble_mod.DEFAULT_ASPECT,
+                   help="成片目标画幅比，如 2.35（0=不裁切，保留素材原始画幅）")
+    p.add_argument("--audio-target-lufs", type=float,
+                   default=assemble_mod.DEFAULT_AUDIO_TARGET_LUFS,
+                   help="音频响度目标（LUFS）。0=不做归一化。"
+                        "只往上抬且抬有限，保留剧本刻意安排的动态反差")
     p.add_argument("--title", help="叠加的片名（需要 --title-font）")
     p.add_argument("--title-font", help="字体文件路径（.ttf/.otf）")
     p.add_argument("--keep-temp", action="store_true", help="保留中间文件")

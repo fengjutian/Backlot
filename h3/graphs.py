@@ -26,8 +26,36 @@ IMAGE_UNET = "minimax_h3_image_pruned_w4a8.safetensors"
 TEXT_ENCODER = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
 IMAGE_VAE = "minimax_h3_image_vae_fp16.safetensors"
 
-VIDEO_UNET = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
-VIDEO_UNET_OFFICIAL = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+# --------------------------------------------------------------------------
+# 视频模型
+# --------------------------------------------------------------------------
+#
+# **为什么用官方 ModelScope 路线而不是社区 4 步蒸馏权重**
+#
+# 社区权重 ``minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8`` 只有
+# HuggingFace 社区仓库有，ModelScope 无镜像。实测该文件走
+# ``us.aws.cdn.hf.co``（美国边缘节点），单连接速率在 4 MB/s 和 10 KB/s 之间
+# 反复横跳，实测平均 0.03~0.34 MB/s，12 路并发反而更差（SSL 错误 / 超时）。
+#
+# 官方路线（Comfy-Org/MiniMax-H3）全部在 ModelScope 有镜像，实测 14.3 MB/s，
+# 差两个数量级。代价是要多挂一个 Turbo LoRA 来做少步数采样。
+# 权威参数见 Comfy-Org 官方工作流模板 ``video_minimax_h3_i2v.json``。
+
+#: 视频主模型。w6a8 = 6bit 权重 / 8bit 激活，比官方推荐的 int8_convrot 小 24%，
+#: 在 8GB 卡 + 16GB 内存上换页压力小得多（实测本机用 int8 会把权重页换爆）。
+VIDEO_UNET = "minimax_h3_fl2va_pruned_w6a8.safetensors"
+#: 官方 README 首选的 int8 量化（cu130 环境）。比 w6a8 大 4.6 GiB。
+VIDEO_UNET_INT8 = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+#: 社区 4 步蒸馏权重（HF 社区仓库，无 ModelScope 镜像，下载极慢，仅作备选）
+VIDEO_UNET_COMMUNITY = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
+#: 旧的「官方非蒸馏」命名（实际文件名带 pruned_int8_convrot）
+VIDEO_UNET_OFFICIAL = VIDEO_UNET_INT8
+
+#: Turbo LoRA：把 20 步的基座压到 8 步 / 4 步。
+VIDEO_LORA_8STEP = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+#: 4 步版文件名带 768p，是按 768p 短边训的
+VIDEO_LORA_4STEP = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+
 VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
 AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
 
@@ -40,11 +68,21 @@ IMAGE_SAMPLER = {
     "denoise": 1.0,
 }
 
-#: 视频采样参数（照抄，别改）
+#: 视频采样参数。
+#:
+#: ``sampler_name`` / ``scheduler`` / ``denoise`` / ``fps`` 照抄官方工作流模板。
+#: ``steps`` 与 Turbo LoRA 是一对：8 步 LoRA 配 8 步，4 步 LoRA 配 4 步。
+#:
+#: ``shift_video`` / ``shift_audio``：官方模板**不接** ``MiniMaxH3SigmaShift``
+#: （基座权重自带采样配置），但上游社区权重的工作流接了且用的是节点默认值
+#: 12.0 / 3.0。留成可选项，由 ``build_video_graph(sigma_shift=...)`` 控制。
+#:
+#: ``attention``：``comfy kitchen attention`` 是 INT8 attention，显存省一半，
+#: 在 8GB 卡上做 5 万 token 的注意力是生死线；官方模板用默认的 pytorch attention。
 VIDEO_SAMPLER = {
     "sampler_name": "res_multistep",
     "scheduler": "simple",
-    "steps": 4,
+    "steps": 8,
     "denoise": 1.0,
     "shift_video": 12.0,
     "shift_audio": 3.0,
@@ -213,16 +251,32 @@ def build_video_graph(
     filename_prefix: str,
     last_frame: str | None = None,
     unet_name: str = VIDEO_UNET,
+    lora_name: str | None = VIDEO_LORA_8STEP,
+    lora_strength: float = 1.0,
+    steps: int = VIDEO_SAMPLER["steps"],
     clip_name: str = TEXT_ENCODER,
     video_vae_name: str = VIDEO_VAE,
     audio_vae_name: str = AUDIO_VAE,
-    attention: str = VIDEO_SAMPLER["attention"],
+    attention: str | None = VIDEO_SAMPLER["attention"],
+    sigma_shift: bool = False,
+    shift_video: float = VIDEO_SAMPLER["shift_video"],
+    shift_audio: float = VIDEO_SAMPLER["shift_audio"],
 ) -> dict[str, dict[str, Any]]:
     """构建 MiniMax H3 Video 的 API 图。
+
+    节点顺序照官方工作流模板 ``video_minimax_h3_i2v.json``：
+
+        UNETLoader -> LoraLoaderModelOnly -> BasicScheduler / BasicGuider
 
     :param length: 帧数。必须是 ``17k+5``（5, 22, 39, 56, 73, 90...），24fps。
     :param first_frame: 首帧图在 ``input/`` 下的文件名。
     :param last_frame: 尾帧文件名；单图转视频时留空。
+    :param lora_name: Turbo LoRA 文件名。传 ``None`` 表示不挂 LoRA（基座跑 20 步）。
+    :param steps: 采样步数。要和 LoRA 配套：8 步 LoRA 配 8 步，4 步配 4 步。
+    :param attention: 注意力后端。``None`` = 不插 ``ModelAttentionBackend`` 节点，
+        用 ComfyUI 默认的 pytorch attention。
+    :param sigma_shift: 是否插 ``MiniMaxH3SigmaShift``。
+        官方模板不接（基座权重自带采样配置），社区权重的工作流接了。
     """
     if (length - 5) % 17 != 0:
         raise ValueError(f"length 必须落在 17k+5 网格上（5/22/39/56/73...），得到 {length}")
@@ -235,73 +289,106 @@ def build_video_graph(
             "class_type": "UNETLoader",
             "inputs": {"unet_name": unet_name, "weight_dtype": "default"},
         },
-        "2": {
-            "class_type": "MiniMaxH3SigmaShift",
-            "inputs": {
-                "model": ["1", 0],
-                "shift_video": VIDEO_SAMPLER["shift_video"],
-                "shift_audio": VIDEO_SAMPLER["shift_audio"],
-            },
-        },
-        "3": {
-            "class_type": "ModelAttentionBackend",
-            "inputs": {"model": ["2", 0], "attention": attention},
-        },
-        "4": {
-            "class_type": "CLIPLoader",
-            "inputs": {"clip_name": clip_name, "type": "minimax", "device": "default"},
-        },
-        "5": {"class_type": "VAELoader", "inputs": {"vae_name": video_vae_name}},
-        "6": {"class_type": "VAELoader", "inputs": {"vae_name": audio_vae_name}},
-        "7": {"class_type": "LoadImage", "inputs": {"image": first_frame}},
     }
 
+    # 模型链：UNET -> [LoRA] -> [SigmaShift] -> [AttentionBackend]
+    model_ref: list[Any] = ["1", 0]
+    next_id = 2
+    if lora_name:
+        nodes[str(next_id)] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {
+                "model": model_ref,
+                "lora_name": lora_name,
+                "strength_model": lora_strength,
+            },
+        }
+        model_ref = [str(next_id), 0]
+        next_id += 1
+    if sigma_shift:
+        nodes[str(next_id)] = {
+            "class_type": "MiniMaxH3SigmaShift",
+            "inputs": {
+                "model": model_ref,
+                "shift_video": shift_video,
+                "shift_audio": shift_audio,
+            },
+        }
+        model_ref = [str(next_id), 0]
+        next_id += 1
+    if attention:
+        nodes[str(next_id)] = {
+            "class_type": "ModelAttentionBackend",
+            "inputs": {"model": model_ref, "attention": attention},
+        }
+        model_ref = [str(next_id), 0]
+        next_id += 1
+
+    # 固定用 5/6/7/8/9 这几个 id，方便人肉核对（和官方模板的节点语义对齐）
+    clip_id, video_vae_id, audio_vae_id, frame_id = "5", "6", "7", "8"
+    nodes[clip_id] = {
+        "class_type": "CLIPLoader",
+        "inputs": {"clip_name": clip_name, "type": "minimax", "device": "default"},
+    }
+    nodes[video_vae_id] = {"class_type": "VAELoader", "inputs": {"vae_name": video_vae_name}}
+    nodes[audio_vae_id] = {"class_type": "VAELoader", "inputs": {"vae_name": audio_vae_name}}
+    nodes[frame_id] = {"class_type": "LoadImage", "inputs": {"image": first_frame}}
+
     i2v_inputs: dict[str, Any] = {
-        "clip": ["4", 0],
-        "vae": ["5", 0],
+        "clip": [clip_id, 0],
+        "vae": [video_vae_id, 0],
         "prompt": prompt,
         "width": width,
         "height": height,
         "length": length,
-        "first_frame": ["7", 0],
+        "first_frame": [frame_id, 0],
     }
     if last_frame:
-        nodes["8"] = {"class_type": "LoadImage", "inputs": {"image": last_frame}}
-        i2v_inputs["last_frame"] = ["8", 0]
+        nodes["9"] = {"class_type": "LoadImage", "inputs": {"image": last_frame}}
+        i2v_inputs["last_frame"] = ["9", 0]
 
-    nodes["9"] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": i2v_inputs}
-    nodes["10"] = {"class_type": "BasicGuider", "inputs": {"model": ["3", 0], "conditioning": ["9", 0]}}
-    nodes["11"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": noise_seed}}
-    nodes["12"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": VIDEO_SAMPLER["sampler_name"]}}
+    nodes["10"] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": i2v_inputs}
+    nodes["11"] = {"class_type": "BasicGuider", "inputs": {"model": model_ref, "conditioning": ["10", 0]}}
+    nodes["12"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": noise_seed}}
     nodes["13"] = {
+        "class_type": "KSamplerSelect",
+        "inputs": {"sampler_name": VIDEO_SAMPLER["sampler_name"]},
+    }
+    nodes["14"] = {
         "class_type": "BasicScheduler",
         "inputs": {
-            "model": ["3", 0],
+            "model": model_ref,
             "scheduler": VIDEO_SAMPLER["scheduler"],
-            "steps": VIDEO_SAMPLER["steps"],
+            "steps": steps,
             "denoise": VIDEO_SAMPLER["denoise"],
         },
     }
-    nodes["14"] = {
+    nodes["15"] = {
         "class_type": "SamplerCustomAdvanced",
         "inputs": {
-            "noise": ["11", 0],
-            "guider": ["10", 0],
-            "sampler": ["12", 0],
-            "sigmas": ["13", 0],
-            "latent_image": ["9", 1],
+            "noise": ["12", 0],
+            "guider": ["11", 0],
+            "sampler": ["13", 0],
+            "sigmas": ["14", 0],
+            "latent_image": ["10", 1],
         },
     }
-    nodes["15"] = {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["5", 0]}}
-    nodes["16"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["14", 1], "vae": ["6", 0]}}
-    nodes["17"] = {
-        "class_type": "CreateVideo",
-        "inputs": {"images": ["15", 0], "audio": ["16", 0], "fps": VIDEO_SAMPLER["fps"]},
-    }
+    nodes["16"] = {"class_type": "VAEDecode", "inputs": {"samples": ["15", 0], "vae": [video_vae_id, 0]}}
+    nodes["17"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["15", 1], "vae": [audio_vae_id, 0]}}
     nodes["18"] = {
+        "class_type": "CreateVideo",
+        "inputs": {
+            "images": ["16", 0],
+            "audio": ["17", 0],
+            "fps": VIDEO_SAMPLER["fps"],
+            "bit_depth": 8,
+            "color_space": "sRGB",
+        },
+    }
+    nodes["19"] = {
         "class_type": "SaveVideo",
         "inputs": {
-            "video": ["17", 0],
+            "video": ["18", 0],
             "filename_prefix": filename_prefix,
             "format": "mp4",
             "codec": "auto",

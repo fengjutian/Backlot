@@ -338,9 +338,19 @@ def run_videos(
     resume: bool = True,
     seed_bump: int = 0,
     dry_run: bool = False,
+    steps: int = graphs.VIDEO_SAMPLER["steps"],
+    lora_name: str | None = graphs.VIDEO_LORA_8STEP,
+    attention: str | None = graphs.VIDEO_SAMPLER["attention"],
+    sigma_shift: bool = False,
     log: Logger = _noop,
 ) -> BatchReport:
-    """把 10 张分镜图转成 10 段带原生音效的视频。"""
+    """把 10 张分镜图转成 10 段带原生音效的视频。
+
+    :param steps: 采样步数。要和 Turbo LoRA 配套（8 步 LoRA 配 8 步）。
+    :param lora_name: Turbo LoRA 文件名；``None`` = 不挂 LoRA（基座跑 20 步）。
+    :param attention: 注意力后端；``None`` = 用 ComfyUI 默认的 pytorch attention。
+    :param sigma_shift: 是否显式接 ``MiniMaxH3SigmaShift``。
+    """
     settings.ensure_dirs()
     report = BatchReport("分镜视频")
     items = _pick(plan.SHOTS, only, skip, lambda s: s.id)
@@ -369,6 +379,10 @@ def run_videos(
             noise_seed=shot.video_seed + seed_bump,
             first_frame=uploaded,
             filename_prefix=f"h3/video/{shot.id}",
+            steps=steps,
+            lora_name=lora_name,
+            attention=attention,
+            sigma_shift=sigma_shift,
         )
 
         if dry_run:

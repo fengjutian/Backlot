@@ -10,7 +10,25 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 11 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 217 项自动回归测试 |
+
+> **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
+> 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
+> （1204×512 / 2.35:1 / -20.23 LUFS / 无削波）。
+> 实测数据与踩坑记录见 [docs/05 本机适配报告](docs/05_本机适配报告.md)。
+
+### 成片实测规格（2026-11-19）
+
+| 项目 | 实测值 |
+| --- | --- |
+| 时长 | **20.000s**（480 帧 @ 24fps） |
+| 分辨率 / 画幅 | 1204×512 = **2.3516:1**（从模型原生 1216×512 中心裁切） |
+| 音轨 | AAC LC / 48 kHz / 立体声 |
+| 综合响度 | **-20.23 LUFS** |
+| 真峰值 | **-3.73 dBTP**（无削波） |
+| 响度范围 LRA | **12.20 LU** —— 剧本刻意的动态反差完整保留 |
+| 产出耗时 | 资产 231s + 分镜 3140s + 视频 1703s + 合成 6s |
+| 显存峰值 | 5340 MiB / 8192 MiB |
 
 ---
 
@@ -21,7 +39,7 @@
 powershell -ExecutionPolicy Bypass -File scripts\setup_comfyui.ps1 `
     -ComfyRoot C:\ComfyUI -ModelsRoot D:\ComfyUI-models -ReuseSystemTorch
 
-# ② 下模型（约 45.84 GiB，自动挑源 + 校验 sha256）
+# ② 下模型（约 47.28 GiB，自动挑源 + 校验 sha256）
 powershell -ExecutionPolicy Bypass -File scripts\download_models.ps1 -ComfyRoot C:\ComfyUI
 
 # ③ 体检
@@ -29,16 +47,18 @@ python -m h3 doctor --comfy-root C:\ComfyUI
 
 # ④ 起 ComfyUI（8GB 显存专用参数）
 C:\ComfyUI\venv\Scripts\python.exe C:\ComfyUI\main.py `
-    --preview-method none --use-split-cross-attention --reserve-vram 1.5
+    --preview-method none --use-split-cross-attention --reserve-vram 1.0
 
 # ⑤ 跑流水线
 python -m h3 gen assets     # 5 张资产底图
 python -m h3 gen shots      # 10 张分镜图
 python -m h3 gen video      # 10 段带音效视频
-python -m h3 assemble       # 20.04s 成片
+python -m h3 assemble       # 20.0s 成片
 ```
 
 > 本机（RTX 4060 8GB / **16GB 内存**）建议把 ⑤ 拆成两次跑，中间重启 ComfyUI。
+> 分镜图阶段再加 `--ref-max-side 1536` 压参考图，能把双参考图镜头的
+> 冷启动从 19 分钟压到 5.5 分钟。
 > 详见 [docs/05 本机适配报告](docs/05_本机适配报告.md)。
 
 ---
@@ -65,10 +85,11 @@ minimax-h3/
 │   ├── client.py                   ComfyUI HTTP 客户端
 │   ├── runner.py                   批量调度（断点续跑、串行、计时）
 │   ├── assemble.py                 ffmpeg 裁剪 / 拼接 / 淡入淡出
+│   ├── console.py                  控制台输出编码自适应（中文 Windows 不乱码）
 │   ├── doctor.py                   环境体检
 │   └── cli.py                      命令行入口
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          140 项 pytest 回归测试
+└── tests/                          217 项 pytest 回归测试
 ```
 
 ---
@@ -89,7 +110,7 @@ minimax-h3/
                                                             ffmpeg 裁剪→拼接→黑场淡入淡出
                                                                             │
                                                                             ▼
-                                                              《空山剑影》20.04s / 2.35:1
+                                                              《空山剑影》20.00s / 2.35:1
 ```
 
 **核心原则**：别让视频模型凭空猜主角和背景长什么样，全部交给前面的参考图锁死。
@@ -137,19 +158,24 @@ minimax-h3/
 ## 开发
 
 ```powershell
-python -m pytest tests -q     # 120 项测试
+python -m pytest tests -q     # 217 项测试
 ```
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、
 参考图依赖关系、**提示词否定词回归**（守住「无 CFG 模型不写 `no XXX`」这条铁律）、
-API 图键名与非法参数拦截、ffmpeg 命令拼装、CLI 端到端。
+API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频响度归一化、
+**控制台输出编码自适应**（中文 Windows 上不乱码）、CLI 端到端。
 
 ---
 
 ## 许可与来源
 
 - 文档与工作流改编自 [hiwise/comfyui](https://github.com/hiwise/comfyui) 的 `minimax-h3&h3-image` 资料包。
-- 模型来自 [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)、
-  [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)、
-  以及社区仓库 [berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8](https://huggingface.co/berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8)（⚠️ 非官方，见 [docs/01 §3.4](docs/01_部署指南.md)）。
+- 模型全部来自 [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)、
+  [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)，
+  同一批文件在 [ModelScope](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) 有镜像（国内走这个，快两个数量级）。
+- 上游工作流原本用的社区 4 步蒸馏权重
+  [berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8](https://huggingface.co/berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8)
+  因为没有 ModelScope 镜像、实测只有 0.03–0.34 MB/s，本仓库改走官方
+  「主模型 + Turbo LoRA」路线（见 [docs/01 §3.4](docs/01_部署指南.md)）。
 - 模型权重遵循各自的社区许可协议，本仓库不重新分发任何权重。
