@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from h3 import cli, graphs, plan, prompts
+from h3 import cli, clip as clip_mod, graphs, plan, prompts
 from h3.config import GIB, MODELS, MODEL_BY_KEY, TOTAL_MODEL_BYTES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,6 +150,50 @@ def test_global_options_before_subcommand_not_clobbered():
     parser = cli.build_parser()
     args = parser.parse_args(["--server", "http://x:1234", "plan"])
     assert args.server == "http://x:1234"
+
+
+def test_parser_has_story_subcommand():
+    parser = cli.build_parser()
+    args = parser.parse_args(["story", "一段故事"])
+    assert args.func is not None
+    assert args.limit == 0
+    assert args.frames == clip_mod.CLIP_FRAMES
+    assert args.prompt == ["一段故事"]
+
+
+def test_story_prints_split_before_generating(monkeypatch, capsys):
+    """拆分结果必须在开跑**之前**打印出来。
+
+    一次 8 个场景 ≈ 45 分钟，看不到拆成什么样就没法判断值不值。
+    这里把连 ComfyUI 那一步打断掉，断言拆分已经打出来了。
+    """
+    def _boom(settings):
+        raise SystemExit("no comfy")
+
+    monkeypatch.setattr(cli, "_client", _boom)
+
+    with pytest.raises(SystemExit):
+        cli.main(["story", "剑出鞘。刺客冲上来。"])
+
+    out = capsys.readouterr().out
+    assert "场景 1" in out
+    assert "场景 2" in out
+    assert "Extreme wide establishing shot" in out
+
+
+def test_story_limit_caps_scene_count(monkeypatch, capsys):
+    def _boom(settings):
+        raise SystemExit("no comfy")
+
+    monkeypatch.setattr(cli, "_client", _boom)
+
+    text = "。".join(f"场景{i}剑客独立" for i in range(1, 20))
+    with pytest.raises(SystemExit):
+        cli.main(["story", text, "--limit", "3"])
+
+    out = capsys.readouterr().out
+    assert "场景 3" in out
+    assert "场景 4" not in out
 
 
 def test_plan_json_output(capsys):

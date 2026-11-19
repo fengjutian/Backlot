@@ -8,6 +8,8 @@
     python -m h3 gen video           # 出 10 段带音效视频
     python -m h3 assemble            # 合成成片
     python -m h3 contact             # 生成缩略图墙（HTML）
+    python -m h3 clip "..."          # 给一句提示词，出一段带音效的片段
+    python -m h3 story "..."         # 给一段故事，自动分镜并串成一条
     python -m h3 web                 # 起浏览器输入页（FastAPI）
     python -m h3 all                 # 一条龙跑完
 """
@@ -26,6 +28,7 @@ from . import clip as clip_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, plan, runner
+from . import storyboard as storyboard_mod
 from .client import ComfyClient, ComfyError
 from .config import MODELS, MODEL_PE, Settings
 
@@ -307,6 +310,115 @@ def cmd_clip(args: argparse.Namespace) -> int:
         _echo(f"  首帧图 {result.image}")
     if result.video:
         _echo(f"  视频   {result.video}")
+    _echo(f"  用时 {result.seconds:.1f}s  {result.detail}")
+    return 0
+
+
+def cmd_story(args: argparse.Namespace) -> int:
+    """``h3 story`` —— 给一段故事，自动拆成多个镜头，逐个出片并串成一条。"""
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    log = _make_logger(args.verbose)
+
+    core = " ".join(args.prompt).strip()
+    if not core:
+        _echo("故事提示词不能为空")
+        return 1
+
+    limit = storyboard_mod.effective_limit(args.limit)
+    name = args.name or storyboard_mod.story_slug(core)
+    refs = [Path(p) for p in (args.ref or [])]
+
+    _echo(f"故事: {core}")
+    _echo(f"片名: {name}   帧数: {args.frames}   场景上限: {limit}")
+
+    # 先把拆分结果摊开给人看——这一下就决定了要烧几十分钟，
+    # 看不到就没法判断值不值。
+    try:
+        scenes, note = storyboard_mod.split_scenes(core, limit=limit)
+    except ValueError as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    if note:
+        _echo(f"提示: {note}")
+    _echo("")
+    for scene in scenes:
+        _echo(f"  场景 {scene.index}  [{scene.shot_type}]")
+        _echo(f"    {scene.description}")
+        if scene.motion:
+            _echo(f"    运动: {scene.motion}")
+        if scene.soundscape:
+            _echo(f"    音效: {scene.soundscape}")
+    _echo("")
+
+    if args.dry_run:
+        client = _client(settings)
+        result = storyboard_mod.run_story(
+            client, settings,
+            core=core,
+            name=name,
+            refs=refs,
+            frames=args.frames,
+            seed=args.seed,
+            limit=limit,
+            width=args.width,
+            height=args.height,
+            skip_image=args.skip_image,
+            dry_run=True,
+            normalize_lufs=args.normalize_lufs,
+            steps=args.video_steps,
+            lora_name=_video_lora(args.video_lora),
+            attention=(None if args.video_attention == "default"
+                       else args.video_attention),
+            sigma_shift=args.video_sigma_shift,
+            log=log,
+        )
+        _echo("")
+        _echo(f"dry-run：{len(result.scenes)} 个场景，未提交、未拼接")
+        return 0
+
+    client = _client(settings)
+    try:
+        result = storyboard_mod.run_story(
+            client, settings,
+            core=core,
+            name=name,
+            refs=refs,
+            frames=args.frames,
+            seed=args.seed,
+            limit=limit,
+            width=args.width,
+            height=args.height,
+            skip_image=args.skip_image,
+            normalize_lufs=args.normalize_lufs,
+            steps=args.video_steps,
+            lora_name=_video_lora(args.video_lora),
+            attention=(None if args.video_attention == "default"
+                       else args.video_attention),
+            sigma_shift=args.video_sigma_shift,
+            log=log,
+        )
+    except (ComfyError, ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    _echo("")
+    if not result.ok:
+        _echo(f"失败: {result.detail}")
+        for scene in result.scenes:
+            if not scene.ok:
+                _echo(f"  场景 {scene.scene.index} 失败: {scene.detail}")
+        return 1
+
+    _echo(f"完成: {name}（{len(result.scenes)} 个场景）")
+    if result.final:
+        _echo(f"  成片   {result.final}")
+    for scene in result.scenes:
+        if scene.video:
+            _echo(f"  场景 {scene.scene.index}  {scene.video}")
+    if result.audio_gain_db:
+        _echo(f"  成片响度归一化 +{result.audio_gain_db:.1f} dB")
     _echo(f"  用时 {result.seconds:.1f}s  {result.detail}")
     return 0
 
@@ -639,6 +751,41 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video-sigma-shift", action="store_true",
                    help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
     p.set_defaults(func=cmd_clip)
+
+    p = sub.add_parser(
+        "story", parents=[common],
+        help="给一段故事，自动拆成多个镜头逐个出片并串成一条",
+    )
+    p.add_argument("prompt", nargs="+", help="故事提示词。可以不加引号，直接写一整段")
+    p.add_argument("--name", help="片名（默认从提示词派生）")
+    p.add_argument("--ref", action="append",
+                   help="参考图路径，可重复。挂上人物图能锁住造型")
+    p.add_argument("--limit", type=int, default=0,
+                   help=f"最多几个场景。0=自动（自动也封顶 {storyboard_mod.MAX_SCENES}）")
+    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
+                   help=f"每镜帧数，必须落在 17k+5 网格（默认 {clip_mod.CLIP_FRAMES}）")
+    p.add_argument("--seed", type=int,
+                   help="种子（默认按每镜描述确定性派生，同样提示词出同样画面）")
+    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
+                   help="首帧图宽度（32 的倍数）")
+    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
+                   help="首帧图高度（32 的倍数）")
+    p.add_argument("--skip-image", action="store_true",
+                   help="跳过首帧图，直接用已存在的 <name>-NN.png 出视频")
+    p.add_argument("--normalize-lufs", type=float, default=storyboard_mod.DEFAULT_STORY_LUFS,
+                   help=f"成片目标响度（LUFS）。默认 {storyboard_mod.DEFAULT_STORY_LUFS}"
+                        "（和 h3 assemble 的成片一致）；0 = 不处理")
+    p.add_argument("--dry-run", action="store_true",
+                   help="只拆分并打印每镜的 API 图，不提交、不拼接")
+    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
+                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
+    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
+                   help="视频 Turbo LoRA 档位：8step / 4step / none")
+    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
+                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
+    p.add_argument("--video-sigma-shift", action="store_true",
+                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
+    p.set_defaults(func=cmd_story)
 
     p = sub.add_parser(
         "web", parents=[common],

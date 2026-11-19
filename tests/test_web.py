@@ -375,3 +375,155 @@ def test_names_do_not_collide(settings: Settings):
     assert name != "demo"
     assert name.startswith("demo")
     manager.shutdown()
+
+
+# --------------------------------------------------------------------------
+# 多场景故事
+# --------------------------------------------------------------------------
+
+
+def _stub_run_story(client, settings, *, core, name="story", log=None, on_scene=None, **kw):
+    """假的 run_story：真的落文件，但不碰 ComfyUI。
+
+    刻意走真实的 :func:`split_scenes`，这样「网页看到的场景数」
+    和「拆分逻辑算出来的场景数」是同一份，不会各算各的。
+    """
+    sb = web_app.storyboard_mod
+    scenes, note = sb.split_scenes(core, limit=kw.get("limit") or 0)
+    results = []
+    for scene in scenes:
+        stem = f"{name}-{scene.index:02d}"
+        img = settings.clips_dir / f"{stem}.png"
+        vid = settings.clips_dir / f"{stem}.mp4"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        vid.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 32)
+        r = sb.SceneResult(scene, True, "ok", 1.5, img, vid)
+        results.append(r)
+        if on_scene is not None:
+            on_scene(scene.index, "done", r)
+    final = settings.clips_dir / f"{name}.mp4"
+    final.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 32)
+    return sb.StoryResult(results, final, True, f"拼接 {len(results)} 个场景", 3.0, note)
+
+
+def test_story_split_returns_scenes(client: TestClient):
+    r = client.post(
+        "/api/story/split",
+        json={"prompt": "剑出鞘。刺客冲上来。他挥剑斩击。"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["count"] == 3
+    assert data["scenes"][0]["index"] == 1
+    assert data["scenes"][0]["shot_type"]
+
+
+def test_story_split_caps_scene_count(client: TestClient):
+    """「自动」也要有硬上限——一段长故事不能拆出二十个场景。"""
+    text = "。".join(f"场景{i}剑客独立" for i in range(1, 20))
+    data = client.post("/api/story/split", json={"prompt": text}).json()
+    assert data["count"] == web_app.storyboard_mod.MAX_SCENES
+
+
+def test_story_split_rejects_empty_prompt(client: TestClient):
+    r = client.post("/api/story/split", json={"prompt": "   "})
+    assert r.status_code in (400, 422)
+
+
+def test_story_submit_rejects_frames_off_grid(client: TestClient):
+    """帧数不在 17k+5 网格上，入口就拦掉，别等提交到 ComfyUI 才失败。"""
+    r = client.post(
+        "/api/story", json={"prompt": "剑出鞘。", "frames": 30}
+    )
+    assert r.status_code == 400
+    assert "17k+5" in r.json()["detail"]
+
+
+def test_story_submit_rejects_limit_over_max(client: TestClient):
+    r = client.post(
+        "/api/story", json={"prompt": "剑出鞘。", "limit": web_app.MAX_SCENES + 1}
+    )
+    assert r.status_code == 422
+
+
+def test_story_submit_returns_job_with_scenes(client: TestClient):
+    """提交后**立刻**就能看到拆分结果，不用等生成。"""
+    r = client.post(
+        "/api/story", json={"prompt": "剑出鞘。刺客冲上来。"}
+    )
+    assert r.status_code == 202
+    job = r.json()
+    assert job["kind"] == "story"
+    assert len(job["scenes"]) == 2
+    assert job["scenes"][0]["status"] == "pending"
+
+
+def test_story_job_completes_and_media_served(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    """整条 HTTP 路径：提交 → 轮询 → 分镜视频能取到。"""
+    monkeypatch.setattr(web_app.storyboard_mod, "run_story", _stub_run_story)
+    monkeypatch.setattr(web_app, "ComfyClient", _OnlineComfy)
+
+    job_id = client.post(
+        "/api/story", json={"prompt": "剑出鞘。刺客冲上来。", "name": "story-demo"}
+    ).json()["id"]
+
+    import time
+
+    for _ in range(100):
+        job = client.get(f"/api/story/{job_id}").json()
+        if job["status"] in {"done", "error"}:
+            break
+        time.sleep(0.05)
+
+    assert job["status"] == "done", job
+    assert job["kind"] == "story"
+    assert job["video"] == "/media/story-demo.mp4"
+    assert len(job["scenes"]) == 2
+
+    # 分镜的媒体路径也是完整路径（前端直接拿来用，不再拼 /media/）
+    assert job["scenes"][0]["video"] == "/media/story-demo-01.mp4"
+    assert job["scenes"][0]["status"] == "done"
+
+    assert client.get(job["video"]).status_code == 200
+    assert client.get(job["scenes"][0]["video"]).status_code == 200
+
+
+def test_story_scene_media_paths_are_served(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    """分镜行的 /media/ 路径要真的取得到。"""
+    monkeypatch.setattr(web_app.storyboard_mod, "run_story", _stub_run_story)
+    monkeypatch.setattr(web_app, "ComfyClient", _OnlineComfy)
+
+    job_id = client.post(
+        "/api/story", json={"prompt": "剑出鞘。刺客冲上来。", "name": "s2"}
+    ).json()["id"]
+
+    import time
+
+    for _ in range(100):
+        job = client.get(f"/api/story/{job_id}").json()
+        if job["status"] in {"done", "error"}:
+            break
+        time.sleep(0.05)
+
+    for scene in job["scenes"]:
+        assert scene["video"].startswith("/media/")
+        assert client.get(scene["video"]).status_code == 200
+
+
+def test_story_jobs_use_distinct_names(settings: Settings):
+    """两段不同的中文故事不能撞名——一条故事要产出 N 个文件。"""
+    manager = web_app.JobManager(settings)
+    a = manager._resolve_name(web_app.storyboard_mod.story_slug("第一段故事"))
+    b = manager._resolve_name(web_app.storyboard_mod.story_slug("第二段故事"))
+    assert a != b
+    manager.shutdown()
+
+
+def test_story_job_appears_in_history(client: TestClient):
+    client.post("/api/story", json={"prompt": "剑出鞘。刺客冲上来。"})
+    jobs = client.get("/api/clips").json()["jobs"]
+    assert any(j["kind"] == "story" for j in jobs)

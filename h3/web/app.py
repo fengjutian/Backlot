@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 
 from .. import clip as clip_mod
 from .. import prompts as prompts_mod
+from .. import storyboard as storyboard_mod
 from ..client import ComfyClient
 from ..config import Settings
 
@@ -48,6 +49,10 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 #: 允许的帧数：H3 只吃 17k+5 网格
 VALID_FRAMES = (5, 22, 39, 56, 73, 90, 107)
+
+#: 一次最多几个场景。每个场景约 5 分半，太多就没法等了。
+#: 真实定义在 :mod:`h3.storyboard`——这里只做转发，避免两处各写一个数字跑偏。
+MAX_SCENES = storyboard_mod.MAX_SCENES
 
 
 # --------------------------------------------------------------------------
@@ -72,6 +77,29 @@ class ClipRequest(BaseModel):
     height: int = Field(864, description="首帧图高度，32 的倍数")
 
 
+class StoryRequest(BaseModel):
+    """一次多场景生成的参数。"""
+
+    prompt: str = Field(..., min_length=1, max_length=8000, description="故事提示词")
+    name: str = Field("", max_length=64, description="片名，留空自动生成")
+    limit: int = Field(0, ge=0, le=MAX_SCENES,
+                       description=f"场景数上限，0 = 自动（自动也封顶 {MAX_SCENES}）")
+    frames: int = Field(73, description="每镜帧数，必须落在 17k+5 网格")
+    seed: int | None = Field(None, description="种子，留空按场景描述确定性派生")
+    normalize_lufs: float = Field(
+        storyboard_mod.DEFAULT_STORY_LUFS,
+        description=f"成片目标响度 LUFS，0 = 不处理（默认 {storyboard_mod.DEFAULT_STORY_LUFS}）",
+    )
+    refs: list[str] = Field(default_factory=list, description="参考图路径")
+
+
+class SplitRequest(BaseModel):
+    """只拆分、不生成。"""
+
+    prompt: str = Field(..., min_length=1, max_length=8000)
+    limit: int = Field(0, ge=0, le=MAX_SCENES)
+
+
 class PromptRequest(BaseModel):
     """只拼提示词，不生成。"""
 
@@ -93,6 +121,7 @@ class Job:
     id: str
     name: str
     prompt: str
+    kind: str = "clip"  # clip | story
     status: str = "queued"  # queued | running | done | error
     logs: list[str] = field(default_factory=list)
     error: str = ""
@@ -102,6 +131,8 @@ class Job:
     audio_gain_db: float = 0.0
     created: float = field(default_factory=time.time)
     prompts: dict[str, str] | None = None
+    scenes: list[dict[str, Any]] = field(default_factory=list)
+    """多场景模式下每个镜头的状态（单场景模式恒为空）。"""
 
     def snapshot(self) -> dict[str, Any]:
         """给前端看的快照（JSON 友好）。"""
@@ -109,6 +140,7 @@ class Job:
             "id": self.id,
             "name": self.name,
             "prompt": self.prompt,
+            "kind": self.kind,
             "status": self.status,
             "logs": list(self.logs),
             "error": self.error,
@@ -118,6 +150,7 @@ class Job:
             "audio_gain_db": round(self.audio_gain_db, 2),
             "created": self.created,
             "prompts": self.prompts,
+            "scenes": list(self.scenes),
         }
 
 
@@ -171,6 +204,36 @@ class JobManager:
             self._jobs[job_id] = job
             self._order.append(job_id)
         self._pool.submit(self._run, job, req)
+        return job
+
+    def submit_story(self, req: StoryRequest) -> Job:
+        """提交一条多场景的故事。"""
+        if req.frames not in VALID_FRAMES:
+            raise HTTPException(
+                400,
+                f"帧数必须落在 17k+5 网格上（{'/'.join(map(str, VALID_FRAMES))}），"
+                f"收到 {req.frames}",
+            )
+        core = req.prompt.strip()
+        # 「自动」要解析成真实上限：否则 limit=0 会被当成不限，
+        # 一段 20 句的故事能拆出 20 镜，跑将近两小时。
+        limit = storyboard_mod.effective_limit(req.limit)
+        try:
+            scenes, note = storyboard_mod.split_scenes(core, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        name = self._resolve_name(req.name or storyboard_mod.story_slug(core))
+        job_id = uuid.uuid4().hex[:12]
+        job = Job(id=job_id, name=name, prompt=core, kind="story")
+        # 先把分镜结果填进去，页面立刻就能看到拆分结果（不用等生成）
+        job.scenes = [{**s.to_dict(), "status": "pending"} for s in scenes]
+        with self._lock:
+            self._jobs[job_id] = job
+            self._order.append(job_id)
+        if note:
+            job.logs.append(note)
+        self._pool.submit(self._run_story, job, req)
         return job
 
     def _resolve_name(self, base: str) -> str:
@@ -243,6 +306,83 @@ class JobManager:
             if result.ok:
                 job.status = "done"
                 job.logs.append(f"完成，用时 {result.seconds:.1f}s")
+            else:
+                job.status = "error"
+                job.error = result.detail or "生成失败"
+        except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
+            job.status = "error"
+            job.error = f"{type(exc).__name__}: {exc}"[:500]
+        finally:
+            job.seconds = time.time() - started
+
+    def _run_story(self, job: Job, req: StoryRequest) -> None:
+        """多场景任务：拆 → 逐镜生成 → 串接。"""
+        job.status = "running"
+        started = time.time()
+
+        def log(message: str) -> None:
+            text = message.strip()
+            if text:
+                job.logs.append(text)
+
+        def on_scene(index: int, status: str, result) -> None:
+            """把单镜进度写回 job.scenes，网页端轮询就能看到实时进度。"""
+            for row in job.scenes:
+                if row.get("index") != index:
+                    continue
+                row["status"] = status
+                if result is not None:
+                    row["ok"] = result.ok
+                    row["detail"] = result.detail
+                    row["seconds"] = round(result.seconds, 2)
+                    # 和顶层 job.image / job.video 一样，给的是**完整路径**——
+                    # 前端一律直接拿来用，不要再拼一遍 /media/。
+                    row["image"] = f"/media/{result.image.name}" if result.image else ""
+                    row["video"] = f"/media/{result.video.name}" if result.video else ""
+                return
+
+        try:
+            client = ComfyClient(self.settings.server)
+            if not client.ping():
+                raise RuntimeError(
+                    f"连不上 ComfyUI（{self.settings.server}）。"
+                    "请先启动：python main.py --preview-method none "
+                    "--use-split-cross-attention --reserve-vram 1.0 --disable-metadata --port 8188"
+                )
+
+            refs = [self._resolve_ref(r) for r in req.refs]
+            for ref in refs:
+                if not ref.is_file():
+                    raise FileNotFoundError(f"参考图不存在: {ref}")
+
+            result = storyboard_mod.run_story(
+                client,
+                self.settings,
+                core=req.prompt.strip(),
+                name=job.name,
+                refs=refs,
+                frames=req.frames,
+                seed=req.seed,
+                limit=storyboard_mod.effective_limit(req.limit),
+                normalize_lufs=req.normalize_lufs,
+                log=log,
+                on_scene=on_scene,
+            )
+
+            if result.final is not None and result.final.is_file():
+                job.video = result.final.name
+            job.audio_gain_db = result.audio_gain_db
+            first_image = next(
+                (r.image for r in result.scenes if r.image is not None), None
+            )
+            if first_image is not None:
+                job.image = first_image.name
+
+            if result.ok:
+                job.status = "done"
+                job.logs.append(
+                    f"完成：{len(result.scenes)} 个场景，用时 {result.seconds:.1f}s"
+                )
             else:
                 job.status = "error"
                 job.error = result.detail or "生成失败"
@@ -381,6 +521,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/clips/{job_id}")
     def get_clip(job_id: str) -> dict[str, Any]:
+        job = manager.get(job_id)
+        if job is None:
+            raise HTTPException(404, "任务不存在")
+        return job.snapshot()
+
+    # -- 多场景 --------------------------------------------------------
+
+    @app.post("/api/story/split")
+    def split_story(req: SplitRequest) -> dict[str, Any]:
+        """只拆分、不生成。
+
+        让用户在烧掉几十分钟之前**先看清楚会拆成几个镜头**——
+        每个镜头的景别、运动、音效，以及被剥掉的否定词。
+        """
+        try:
+            # 预览要和真跑用同一个上限，否则「预览 8 镜 / 实跑 20 镜」对不上。
+            return storyboard_mod.preview_scenes(
+                req.prompt.strip(),
+                limit=storyboard_mod.effective_limit(req.limit),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/story", status_code=202)
+    def create_story(req: StoryRequest) -> dict[str, Any]:
+        """提交一条多场景故事，立刻返回 job id。"""
+        if not req.prompt.strip():
+            raise HTTPException(400, "故事提示词不能为空")
+        job = manager.submit_story(req)
+        return job.snapshot()
+
+    @app.get("/api/story/{job_id}")
+    def get_story(job_id: str) -> dict[str, Any]:
         job = manager.get(job_id)
         if job is None:
             raise HTTPException(404, "任务不存在")

@@ -71,7 +71,7 @@ _VIDEO_HEADER = "Live-action 1970s King Hu wuxia film on 35mm Eastmancolor film.
 #:
 #: 中文和英文都认，因为用户写提示词可能是任意一种语言。
 _SOUND_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("竹林", "bamboo"), "bamboo stalks creaking and dry leaves rustling"),
+    (("竹林", "竹", "bamboo"), "bamboo stalks creaking and dry leaves rustling"),
     (("山", "mountain", "ridge", "cliff", "peak"), "empty mountain wind long through pine needles"),
     (("雨", "rain"), "rain drumming on roof tiles and dripping from eaves"),
     (("水", "河", "溪", "江", "river", "stream", "water", "rain"), "running water over stones"),
