@@ -182,7 +182,14 @@ ASSETS: tuple[Asset, ...] = (
         seed=19710105,
         refs=(),
         anamorphic=True,
-        note="竹林光影与石阶的场景锚点，供人物入画合景。",
+        note=(
+            "竹林光影与石阶的场景锚点，供人物入画合景。"
+            "实战坑：H3-Image 在「场景」类提示词上有强烈的**加人**偏好，"
+            "哪怕写了 'the stone path empty, only bamboo, moss and rock in view'，"
+            "实测仍画出一名行人（seed bump 1 更是画出 9 人列队）。"
+            "结论：纯空镜靠提示词不可靠，本片改为接受这张「有人的场景锚点」，"
+            "并在 S02 用正向数量约束 'exactly one person in the frame' 兜住人数。"
+        ),
         prompt=(
             "Establishing location shot of an empty mountain forest: a dense forest of tall "
             "straight bamboo on a misty mountain slope at dawn, a narrow mossy stone-step path "
@@ -246,7 +253,14 @@ SHOTS: tuple[Shot, ...] = (
         video_seed=3002,
         frames=73,
         refs=("A1", "A5"),
-        note="人物 + 景别，双参考图（实测 89.19–98.49s）。",
+        note=(
+            "人物 + 景别，双参考图（实测 89.19–98.49s）。"
+            "实战坑：A5 底图本身带一个人（模型有强烈的'加人'偏好，"
+            "写 'the stone path empty' 也压不住），这张参考图会把第二个人带进画面。"
+            "解法：像 S05 的 'exactly one scabbard' 那样写**正向数量约束**——"
+            "'exactly one person in the frame, a lone swordswoman alone on the stone path'。"
+            "场景描述里仍然一个否定词都没有。"
+        ),
         prompt=(
             "Wide shot, the same woman from {P1} in an undyed pale linen robe and a wide "
             "conical woven bamboo hat with a short sheer black veil, holding a straight jian "
@@ -254,7 +268,8 @@ SHOTS: tuple[Shot, ...] = (
             "of the bamboo forest from {P2}, positioned on the right third of the frame, tall "
             "straight bamboo trunks receding into the misty background, diagonal shafts of "
             "sunlight crossing the frame, a few dry bamboo leaves drifting down silently "
-            "through the light shafts, mid-wide framing, her face mostly in shadow under the "
+            "through the light shafts, mid-wide framing, exactly one person in the frame, a "
+            "lone swordswoman alone on the stone path, her face mostly in shadow under the "
             "hat brim."
         ),
         video_prompt=(

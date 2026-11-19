@@ -214,6 +214,9 @@ class Settings:
     work_dir: Path = _env_path("H3_WORK_DIR", str(PROJECT_ROOT / "work"))
     timeout: float = float(os.environ.get("H3_TIMEOUT", "3600"))
     verbose: bool = False
+    #: 参考图长边上限（像素）。0 = 不缩放（原样送进去）。
+    #: 压参考图能显著降低条件序列长度，在低内存机器上是最大的一根提速杠杆。
+    ref_max_side: int = int(os.environ.get("H3_REF_MAX_SIDE", "0"))
 
     # ---- 派生路径 ----
 

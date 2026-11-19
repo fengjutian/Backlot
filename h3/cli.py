@@ -66,6 +66,7 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         work_dir=Path(args.work_dir),
         timeout=args.timeout,
         verbose=bool(getattr(args, "verbose", False)),
+        ref_max_side=int(getattr(args, "ref_max_side", 0)),
     )
 
 
@@ -196,13 +197,13 @@ def cmd_gen(args: argparse.Namespace) -> int:
         report = runner.run_assets(
             client, settings, only=only, skip=skip,
             resume=not args.force, seed_bump=args.seed_bump,
-            dry_run=args.dry_run, log=log,
+            dry_run=args.dry_run, ref_max_side=settings.ref_max_side, log=log,
         )
     elif args.stage == "shots":
         report = runner.run_shots(
             client, settings, only=only, skip=skip,
             resume=not args.force, seed_bump=args.seed_bump,
-            dry_run=args.dry_run, log=log,
+            dry_run=args.dry_run, ref_max_side=settings.ref_max_side, log=log,
         )
     else:
         report = runner.run_videos(
@@ -347,9 +348,15 @@ def cmd_all(args: argparse.Namespace) -> int:
     for stage in stages:
         _echo(f"\n=== 阶段：{stage} ===")
         if stage == "assets":
-            report = runner.run_assets(client, settings, resume=True, log=log)
+            report = runner.run_assets(
+                client, settings, resume=True,
+                ref_max_side=settings.ref_max_side, log=log,
+            )
         elif stage == "shots":
-            report = runner.run_shots(client, settings, resume=True, log=log)
+            report = runner.run_shots(
+                client, settings, resume=True,
+                ref_max_side=settings.ref_max_side, log=log,
+            )
         else:
             report = runner.run_videos(client, settings, resume=True, log=log)
         _echo(report.render())
@@ -400,6 +407,13 @@ def _add_global_options(parser: argparse.ArgumentParser, *, suppress: bool) -> N
         "--work-dir",
         help="产物目录（默认 <仓库>/work）",
         **({"default": str(Settings().work_dir)} if not suppress else extra),
+    )
+    parser.add_argument(
+        "--ref-max-side",
+        type=int,
+        help="参考图长边上限像素（0=不缩放）。压参考图能大幅降低条件序列长度，"
+             "在低内存机器上是最大的提速杠杆",
+        **({"default": Settings().ref_max_side} if not suppress else extra),
     )
     parser.add_argument(
         "--timeout",

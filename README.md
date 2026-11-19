@@ -67,8 +67,8 @@ minimax-h3/
 │   ├── assemble.py                 ffmpeg 裁剪 / 拼接 / 淡入淡出
 │   ├── doctor.py                   环境体检
 │   └── cli.py                      命令行入口
-├── scripts/                        setup / download_models / run_h3 / run_pipeline
-└── tests/                          120 项 pytest 回归测试
+├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
+└── tests/                          140 项 pytest 回归测试
 ```
 
 ---

@@ -32,6 +32,57 @@ class ComfyError(RuntimeError):
     """ComfyUI 返回了错误，或连接失败。"""
 
 
+# --------------------------------------------------------------------------
+# 图片尺寸读取（纯标准库，不引 PIL）
+# --------------------------------------------------------------------------
+
+
+def image_size(path: Path | str) -> tuple[int, int]:
+    """读出图片的像素尺寸 ``(宽, 高)``。
+
+    只支持 PNG 与 JPEG——这两样覆盖了 ComfyUI 的全部产物，且都能用标准库解析。
+    解析不出来就抛 :class:`ComfyError`。
+    """
+    src = Path(path)
+    try:
+        head = src.read_bytes()[:64]
+    except OSError as exc:
+        raise ComfyError(f"读不了 {src}: {exc}") from exc
+
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+        width = int.from_bytes(head[16:20], "big")
+        height = int.from_bytes(head[20:24], "big")
+        return width, height
+
+    if head[:2] == b"\xff\xd8":
+        return _jpeg_size(src)
+
+    raise ComfyError(f"认不出 {src.name} 的格式（只支持 PNG / JPEG）")
+
+
+def _jpeg_size(src: Path) -> tuple[int, int]:
+    """扫 JPEG 的 SOFn 标记取尺寸。"""
+    data = src.read_bytes()
+    index = 2
+    end = len(data)
+    while index + 9 < end:
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            index += 2
+            continue
+        seg_len = int.from_bytes(data[index + 2:index + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                      0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height = int.from_bytes(data[index + 5:index + 7], "big")
+            width = int.from_bytes(data[index + 7:index + 9], "big")
+            return width, height
+        index += 2 + seg_len
+    raise ComfyError(f"扫不出 {src.name} 的 JPEG 尺寸")
+
+
 class ComfyClient:
     """ComfyUI 的薄客户端。"""
 

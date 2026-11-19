@@ -55,10 +55,28 @@ VIDEO_SAMPLER = {
 
 @dataclass(frozen=True)
 class RefImage:
-    """一张参考图。``filename`` 是 ComfyUI ``input/`` 目录下的文件名。"""
+    """一张参考图。``filename`` 是 ComfyUI ``input/`` 目录下的文件名。
+
+    ``width`` / ``height`` 大于 0 时，会在 ``LoadImage`` 之后插一个 ``ImageScale``
+    节点把参考图缩到这个尺寸。参考图是按 VAE 潜空间 **token 数** 参与注意力的，
+    一张 4.2MP 参考图 ≈ 16k token，两张就顶得上整张输出图——在 8GB 卡 + 16GB 内存
+    上这是把采样拖慢一个数量级的主因。缩参考图是最直接的一刀。
+    """
 
     filename: str
     label: str = ""
+    width: int = 0
+    height: int = 0
+
+
+def scaled_size(width: int, height: int, max_side: int) -> tuple[int, int]:
+    """等比缩到长边 ``max_side``，并对齐到 8 的倍数（VAE 下采样 8 倍）。"""
+    if max_side <= 0 or (width <= max_side and height <= max_side):
+        return width, height
+    scale = max_side / max(width, height)
+    new_w = max(8, int(width * scale) // 8 * 8)
+    new_h = max(8, int(height * scale) // 8 * 8)
+    return new_w, new_h
 
 
 def _ref_input_key(index: int) -> str:
@@ -115,7 +133,7 @@ def build_image_graph(
         },
     }
 
-    # 参考图加载器
+    # 参考图加载器（可选：先 ImageScale 缩到 ref.width x ref.height）
     ref_node_ids: list[str] = []
     next_id = 10
     for ref in refs:
@@ -125,7 +143,22 @@ def build_image_graph(
             "class_type": "LoadImage",
             "inputs": {"image": ref.filename},
         }
-        ref_node_ids.append(node_id)
+        out_node = node_id
+        if ref.width > 0 and ref.height > 0:
+            scale_id = str(next_id)
+            next_id += 1
+            nodes[scale_id] = {
+                "class_type": "ImageScale",
+                "inputs": {
+                    "image": [node_id, 0],
+                    "upscale_method": "lanczos",
+                    "width": ref.width,
+                    "height": ref.height,
+                    "crop": "disabled",
+                },
+            }
+            out_node = scale_id
+        ref_node_ids.append(out_node)
 
     cond_inputs: dict[str, Any] = {
         "clip": ["2", 0],

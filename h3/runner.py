@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 from . import graphs, plan, prompts
-from .client import ComfyClient, ComfyError
+from .client import ComfyClient, ComfyError, image_size
 from .config import Settings
 
 Logger = Callable[[str], None]
@@ -155,6 +155,32 @@ def _run_one(
 # --------------------------------------------------------------------------
 
 
+def _make_ref(
+    client: ComfyClient,
+    src: Path,
+    label: str,
+    max_side: int = 0,
+) -> graphs.RefImage:
+    """上传一张参考图，并按需算出缩放后的尺寸。
+
+    ``max_side > 0`` 时给参考图挂一个 ``ImageScale`` 节点，把长边压到
+    ``max_side``。参考图是按 VAE 潜空间 token 数参与注意力的：一张 4.2MP
+    参考图 ≈ 16k token，两张参考图就顶得上整张输出图，在 8GB 卡 + 16GB 内存
+    上会把采样拖慢一个数量级。缩参考图是最直接的一刀。
+    """
+    uploaded = client.upload_image(src)
+    if max_side <= 0:
+        return graphs.RefImage(uploaded, label=label)
+    try:
+        width, height = image_size(src)
+    except ComfyError:
+        return graphs.RefImage(uploaded, label=label)
+    new_w, new_h = graphs.scaled_size(width, height, max_side)
+    if (new_w, new_h) == (width, height):
+        return graphs.RefImage(uploaded, label=label)
+    return graphs.RefImage(uploaded, label=label, width=new_w, height=new_h)
+
+
 def run_assets(
     client: ComfyClient,
     settings: Settings,
@@ -164,6 +190,7 @@ def run_assets(
     resume: bool = True,
     seed_bump: int = 0,
     dry_run: bool = False,
+    ref_max_side: int = 0,
     log: Logger = _noop,
 ) -> BatchReport:
     """生成 A1–A5 资产底图。"""
@@ -187,8 +214,7 @@ def run_assets(
                 )
                 log(f"  {asset.id} 缺少参考图 {ref_id}.png，终止")
                 return report
-            uploaded = client.upload_image(src)
-            refs.append(graphs.RefImage(uploaded, label=ref_id))
+            refs.append(_make_ref(client, src, ref_id, ref_max_side))
 
         text = asset_prompt(asset)
         graph = graphs.build_image_graph(
@@ -238,6 +264,7 @@ def run_shots(
     resume: bool = True,
     seed_bump: int = 0,
     dry_run: bool = False,
+    ref_max_side: int = 0,
     log: Logger = _noop,
 ) -> BatchReport:
     """生成 S01–S09 共 10 张分镜图。"""
@@ -261,8 +288,7 @@ def run_shots(
                 )
                 log(f"  {shot.id} 缺少参考图 {ref_id}.png（先跑 `h3 gen assets`），终止")
                 return report
-            uploaded = client.upload_image(src)
-            refs.append(graphs.RefImage(uploaded, label=ref_id))
+            refs.append(_make_ref(client, src, ref_id, ref_max_side))
 
         text = shot_prompt(shot)
         graph = graphs.build_image_graph(
