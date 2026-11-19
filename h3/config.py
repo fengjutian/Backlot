@@ -275,6 +275,14 @@ class Settings:
     def film_dir(self) -> Path:
         return self.work_dir / "film"
 
+    @property
+    def clips_dir(self) -> Path:
+        """旁路入口 ``h3 clip`` 的产物目录。
+
+        和成片流水线分开——这里的片段是**试片**，不参与 ``h3 assemble``。
+        """
+        return self.work_dir / "clip"
+
     def model_path(self, model: ModelFile) -> Path:
         return self.models_root / model.subdir / model.filename
 
@@ -285,5 +293,6 @@ class Settings:
             self.shots_dir,
             self.videos_dir,
             self.film_dir,
+            self.clips_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)

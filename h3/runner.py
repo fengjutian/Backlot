@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -113,7 +114,7 @@ def _pick(
     return out
 
 
-def _run_one(
+def run_graph(
     *,
     client: ComfyClient,
     settings: Settings,
@@ -123,7 +124,11 @@ def _run_one(
     log: Logger,
     timeout: float,
 ) -> JobResult:
-    """提交一次推理并把产物落到 ``dest``。"""
+    """提交一次推理并把产物落到 ``dest``。
+
+    公共执行骨架——:mod:`h3.clip` 的旁路入口也复用它，
+    保证「等 ComfyUI 出结果 → 落盘 → 报显存」的逻辑只有一份。
+    """
     started = time.time()
     prompt_id = client.queue_prompt(graph)
     log(f"  提交 {job_id} -> prompt_id={prompt_id}")
@@ -131,7 +136,10 @@ def _run_one(
     entry = client.wait_for(prompt_id, poll=2.0, timeout=timeout)
     elapsed = time.time() - started
 
-    staging = dest.parent / f".staging_{job_id}"
+    # staging 目录名要**扁平**：job_id 里可能带 "/"（比如 "clip/rooftop/video"），
+    # 直接拼进路径会留下多层空目录，rmtree 只删得掉最底下一层。
+    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", job_id)
+    staging = dest.parent / f".staging_{safe_id}"
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
     saved = client.collect_outputs(entry, staging)
@@ -155,7 +163,7 @@ def _run_one(
 # --------------------------------------------------------------------------
 
 
-def _make_ref(
+def make_ref(
     client: ComfyClient,
     src: Path,
     label: str,
@@ -214,7 +222,7 @@ def run_assets(
                 )
                 log(f"  {asset.id} 缺少参考图 {ref_id}.png，终止")
                 return report
-            refs.append(_make_ref(client, src, ref_id, ref_max_side))
+            refs.append(make_ref(client, src, ref_id, ref_max_side))
 
         text = asset_prompt(asset)
         graph = graphs.build_image_graph(
@@ -233,7 +241,7 @@ def run_assets(
             continue
 
         try:
-            result = _run_one(
+            result = run_graph(
                 client=client,
                 settings=settings,
                 job_id=asset.id,
@@ -288,7 +296,7 @@ def run_shots(
                 )
                 log(f"  {shot.id} 缺少参考图 {ref_id}.png（先跑 `h3 gen assets`），终止")
                 return report
-            refs.append(_make_ref(client, src, ref_id, ref_max_side))
+            refs.append(make_ref(client, src, ref_id, ref_max_side))
 
         text = shot_prompt(shot)
         graph = graphs.build_image_graph(
@@ -307,7 +315,7 @@ def run_shots(
             continue
 
         try:
-            result = _run_one(
+            result = run_graph(
                 client=client,
                 settings=settings,
                 job_id=shot.id,
@@ -392,7 +400,7 @@ def run_videos(
             continue
 
         try:
-            result = _run_one(
+            result = run_graph(
                 client=client,
                 settings=settings,
                 job_id=shot.id,

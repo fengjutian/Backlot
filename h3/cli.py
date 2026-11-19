@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import assemble as assemble_mod
+from . import clip as clip_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, plan, runner
@@ -237,6 +238,76 @@ def cmd_gen(args: argparse.Namespace) -> int:
     _echo("")
     _echo(report.render())
     return 0 if not report.failed else 1
+
+
+def cmd_clip(args: argparse.Namespace) -> int:
+    """``h3 clip`` —— 给一句提示词，出一段带原生音效的武侠片段。"""
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    client = _client(settings)
+    log = _make_logger(args.verbose)
+
+    core = " ".join(args.prompt).strip()
+    if not core:
+        _echo("提示词不能为空")
+        return 1
+
+    name = args.name or clip_mod.slugify(core)
+    refs = [Path(p) for p in (args.ref or [])]
+
+    _echo(f"提示词: {core}")
+    _echo(f"片段名: {name}   帧数: {args.frames}   种子: "
+          f"{args.seed if args.seed is not None else clip_mod.derive_seed(core)}")
+    if refs:
+        _echo(f"参考图: {', '.join(str(r) for r in refs)}")
+    _echo("")
+
+    try:
+        result = clip_mod.run_clip(
+            client, settings,
+            core=core,
+            name=name,
+            refs=refs,
+            frames=args.frames,
+            seed=args.seed,
+            motion=args.motion,
+            video_prompt=args.video_prompt,
+            soundscape=args.sound,
+            width=args.width,
+            height=args.height,
+            steps=args.video_steps,
+            lora_name=_video_lora(args.video_lora),
+            attention=(None if args.video_attention == "default"
+                       else args.video_attention),
+            sigma_shift=args.video_sigma_shift,
+            skip_image=args.skip_image,
+            dry_run=args.dry_run,
+            normalize_lufs=args.normalize_lufs,
+            log=log,
+        )
+    except (clip_mod.ComfyError, ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    if result.prompts is not None and args.verbose:
+        _echo("--- 首帧图提示词 ---")
+        _echo(result.prompts.image)
+        _echo("--- 视频提示词 ---")
+        _echo(result.prompts.video)
+        _echo("")
+
+    if not result.ok:
+        _echo(f"失败: {result.detail}")
+        return 1
+
+    _echo("")
+    _echo(f"完成: {result.name}")
+    if result.image:
+        _echo(f"  首帧图 {result.image}")
+    if result.video:
+        _echo(f"  视频   {result.video}")
+    _echo(f"  用时 {result.seconds:.1f}s  {result.detail}")
+    return 0
 
 
 def cmd_dump_graph(args: argparse.Namespace) -> int:
@@ -499,6 +570,42 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--shot", help="镜头 id（如 S03）")
     p.add_argument("--asset", help="资产 id（如 A1）")
     p.set_defaults(func=cmd_dump_graph)
+
+    p = sub.add_parser(
+        "clip", parents=[common],
+        help="给一句提示词，出一段带原生音效的武侠片段（旁路入口，不碰 plan.py）",
+    )
+    p.add_argument("prompt", nargs="+", help="场景描述。可以不加引号，直接写一整句")
+    p.add_argument("--name", help="片段名（默认从提示词派生）")
+    p.add_argument("--ref", action="append",
+                   help="参考图路径，可重复。挂上人物图能锁住造型")
+    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
+                   help=f"视频帧数，必须落在 17k+5 网格（默认 {clip_mod.CLIP_FRAMES}）")
+    p.add_argument("--seed", type=int,
+                   help="种子（默认按提示词确定性派生，同样提示词出同样画面）")
+    p.add_argument("--motion", default="",
+                   help="额外的运动描述，只进视频段，不进首帧图")
+    p.add_argument("--sound", help="音效描述（默认按场景关键词自动派生）")
+    p.add_argument("--video-prompt", help="完整视频提示词（给了就原样使用，不再拼装）")
+    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
+                   help="首帧图宽度（32 的倍数）")
+    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
+                   help="首帧图高度（32 的倍数）")
+    p.add_argument("--skip-image", action="store_true",
+                   help="跳过首帧图，直接用已存在的 <name>.png 出视频")
+    p.add_argument("--normalize-lufs", type=float, default=0.0,
+                   help="音频目标响度（LUFS）。H3 原生音效电平偏低（实测 -42 LUFS），"
+                        "默认 0=不处理；想听清楚就传 -20 之类")
+    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
+    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
+                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
+    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
+                   help="视频 Turbo LoRA 档位：8step / 4step / none")
+    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
+                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
+    p.add_argument("--video-sigma-shift", action="store_true",
+                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
+    p.set_defaults(func=cmd_clip)
 
     p = sub.add_parser("assemble", parents=[common], help="合成成片")
     p.add_argument("--out", help="输出路径")

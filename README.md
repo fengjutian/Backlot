@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 217 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 255 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -86,10 +86,11 @@ minimax-h3/
 │   ├── runner.py                   批量调度（断点续跑、串行、计时）
 │   ├── assemble.py                 ffmpeg 裁剪 / 拼接 / 淡入淡出
 │   ├── console.py                  控制台输出编码自适应（中文 Windows 不乱码）
+│   ├── clip.py                     旁路入口：给一句提示词就出一段带音效的视频
 │   ├── doctor.py                   环境体检
 │   └── cli.py                      命令行入口
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          217 项 pytest 回归测试
+└── tests/                          255 项 pytest 回归测试
 ```
 
 ---
@@ -116,6 +117,24 @@ minimax-h3/
 **核心原则**：别让视频模型凭空猜主角和背景长什么样，全部交给前面的参考图锁死。
 参考图分配是全流程最省时间的杠杆——极远景不挂图、单人镜只挂 A1、群战才挂双图，
 上游实测这一项就省下约 6 分钟。
+
+### 旁路入口：`h3 clip` —— 给一句提示词就出视频
+
+成片流水线要求先把资产、分镜、时轴**全部写死**才能批量出片。
+但探索阶段要的是「改一句话立刻看到画面」，所以另开了一条旁路，**不碰 `h3/plan.py`**：
+
+```powershell
+# 挂参考图锁住人物造型
+python -m h3 clip "the same woman from {P1} running fast along a moonlit rooftop" `
+    --ref work\assets\A1.png --name rooftop --motion "she runs fast, the camera tracks her"
+```
+
+它自动完成「首帧图（2048×864）→ 图生视频（1216×512 / 73 帧 / 24fps / **带原生音效**）」两步，
+风格底座与成片流水线**逐字共用同一份** `STYLE_BIBLE`，两边的片子调子不会飘。
+产物落在 `work/clip/`。
+
+> 三条铁律和成片流水线完全一致：场景描述不写 `no XXX`、帧数落在 `17k+5` 网格、
+> 风格底座逐字复用。
 
 ---
 
@@ -158,7 +177,7 @@ minimax-h3/
 ## 开发
 
 ```powershell
-python -m pytest tests -q     # 217 项测试
+python -m pytest tests -q     # 255 项测试
 ```
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、
