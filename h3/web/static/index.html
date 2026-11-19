@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>空山剑影 · H3 短片输入页</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0; --card:#fff; --line:#e9e3d6; --line-soft:#f1ece1;
+  --ink:#14171e; --body:#3a4256; --muted:#7c7a72;
+  --primary:#2f6f5e; --primary-soft:rgba(47,111,94,.08);
+  --accent:#c97b3f; --accent-soft:rgba(201,123,63,.10);
+  --danger:#b4433f; --danger-soft:rgba(180,67,63,.09);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'DM Serif Display','Songti SC','SimSun',serif;
+  --mono:'JetBrains Mono','Cascadia Code',Consolas,'Courier New',monospace;
+}
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--bg); color:var(--body);
+  font-family:var(--sans); font-size:14.5px; line-height:1.6;
+  background-image:
+    radial-gradient(900px 460px at 92% -6%, rgba(201,123,63,.07), transparent 62%),
+    radial-gradient(720px 400px at 2% 2%, rgba(47,111,94,.07), transparent 60%);
+  background-repeat:no-repeat;
+}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px 72px}
+@media(max-width:900px){.wrap{padding:0 18px 48px}}
+
+h1,h2,h3{font-family:var(--serif);font-weight:400;color:var(--ink);margin:0}
+h1{font-size:34px;line-height:1.15;letter-spacing:.03em}
+h2{font-size:22px;line-height:1.3}
+h3{font-family:var(--sans);font-size:14px;font-weight:600;letter-spacing:.02em}
+p{margin:0 0 10px}
+.mono{font-family:var(--mono);font-size:12.5px}
+.dim{color:var(--muted);font-size:12.5px}
+
+header{background:var(--card);border-bottom:1px solid var(--line);padding:22px 0 20px;margin-bottom:30px}
+header .inner{max-width:1180px;margin:0 auto;padding:0 28px;
+  display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+@media(max-width:900px){header .inner{padding:0 18px}}
+.brand{flex:1;min-width:260px}
+.brand .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.status{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11.5px;
+  padding:4px 11px;border-radius:20px;border:1px solid var(--line);background:var(--bg);color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.pill.ok .dot{background:var(--primary)}
+.pill.bad .dot{background:var(--danger)}
+.pill.busy .dot{background:var(--accent);animation:pulse 1.3s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:26px;align-items:start}
+@media(max-width:960px){.grid{grid-template-columns:1fr}}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;
+  box-shadow:0 2px 8px rgba(0,0,0,.04);margin-bottom:18px}
+.card > h3{margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.card > h3 svg{width:16px;height:16px;color:var(--primary)}
+
+label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 5px}
+.field{margin-bottom:14px}
+.field .hint{font-size:11.5px;color:var(--muted);margin-top:4px}
+input[type=text],input[type=number],textarea,select{
+  width:100%;font-family:var(--sans);font-size:14px;color:var(--ink);
+  background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:9px 11px;
+  transition:border-color .18s,box-shadow .18s}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--primary);
+  box-shadow:0 0 0 3px var(--primary-soft)}
+textarea{resize:vertical;min-height:92px;line-height:1.55}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:560px){.row{grid-template-columns:1fr}}
+
+button{font-family:var(--sans);font-size:14px;font-weight:500;border-radius:9px;
+  padding:10px 18px;border:1px solid var(--line);background:var(--card);color:var(--body);
+  cursor:pointer;transition:all .18s}
+button:hover:not(:disabled){border-color:var(--primary);color:var(--primary);transform:translateY(-1px)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+button.primary:hover:not(:disabled){background:#26594b;color:#fff;box-shadow:0 4px 12px -2px rgba(47,111,94,.35)}
+button.ghost{background:transparent}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+
+.filebox{border:1px dashed var(--line);border-radius:9px;padding:12px 13px;background:var(--bg)}
+.filelist{margin-top:8px;display:flex;flex-direction:column;gap:5px}
+.filerow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--body);
+  background:var(--card);border:1px solid var(--line-soft);border-radius:7px;padding:5px 9px}
+.filerow button{padding:1px 8px;font-size:11.5px;margin-left:auto;border-radius:6px}
+
+.logbox{background:#1c1e26;color:#d3cfc6;border-radius:11px;padding:14px 16px;
+  font-family:var(--mono);font-size:12px;line-height:1.8;max-height:260px;overflow-y:auto;
+  border:1px solid #2a2d37;white-space:pre-wrap;word-break:break-word}
+.logbox .t{color:#7f8494}
+.logbox .e{color:#e08a86}
+.logbox:empty::before{content:"等待提交…";color:#6b6f7c}
+
+.stage{margin-bottom:14px}
+.stage .bar{height:4px;border-radius:3px;background:var(--line-soft);overflow:hidden}
+.stage .bar > i{display:block;height:100%;width:0;background:var(--primary);transition:width .45s ease}
+.stage .bar.busy > i{background:var(--accent);animation:pulse 1.3s ease-in-out infinite}
+.stage .txt{font-size:12.5px;color:var(--muted);margin-top:7px}
+
+.result{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--ink)}
+.result video,.result img{display:block;width:100%}
+.result .meta{padding:11px 14px;background:var(--card);border-top:1px solid var(--line);
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.result .meta .grow{flex:1;min-width:140px}
+.empty{padding:34px 18px;text-align:center;color:var(--muted);font-size:13px;
+  border:1px dashed var(--line);border-radius:12px;background:var(--card)}
+
+details.prompts{border:1px solid var(--line);border-radius:10px;margin-top:14px;background:var(--card)}
+details.prompts summary{cursor:pointer;padding:10px 14px;font-size:13px;color:var(--primary);
+  list-style:none;user-select:none}
+details.prompts summary::-webkit-details-marker{display:none}
+details.prompts summary::before{content:"▸ ";display:inline-block;transition:transform .18s}
+details.prompts[open] summary::before{transform:rotate(90deg)}
+details.prompts pre{margin:0;padding:0 14px 14px;font-family:var(--mono);font-size:11.5px;
+  line-height:1.75;white-space:pre-wrap;color:var(--body);max-height:320px;overflow:auto}
+details.prompts .grp{margin-bottom:12px}
+details.prompts .grp b{display:block;font-family:var(--sans);font-size:12px;color:var(--accent);
+  margin-bottom:4px;font-weight:600}
+
+.errbox{background:var(--danger-soft);border:1px solid rgba(180,67,63,.25);color:#8e332f;
+  border-radius:10px;padding:11px 14px;font-size:13px;margin-bottom:14px}
+
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:11px;letter-spacing:.05em;
+  padding:0 8px 7px 0;border-bottom:1px solid var(--line)}
+td{padding:7px 8px 7px 0;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tr.clickable{cursor:pointer}
+tr.clickable:hover td{background:var(--primary-soft)}
+
+.toast{position:fixed;right:20px;bottom:20px;background:var(--ink);color:#f2efe8;
+  padding:11px 16px;border-radius:10px;font-size:13px;max-width:340px;
+  box-shadow:0 8px 28px -6px rgba(0,0,0,.4);opacity:0;transform:translateY(8px);
+  transition:all .25s;pointer-events:none;z-index:50}
+.toast.show{opacity:1;transform:none}
+.toast.bad{background:#8e332f}
+footer{border-top:1px solid var(--line);margin-top:30px;padding-top:16px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="inner">
+    <div class="brand">
+      <h1>空山剑影</h1>
+      <div class="sub">MiniMax H3 + H3-Image 本地短片生成 · 一段描述出一条带音效的武侠片段</div>
+    </div>
+    <div class="status">
+      <span class="pill" id="pill-comfy"><span class="dot"></span><span id="comfy-text">检查中…</span></span>
+      <span class="pill" id="pill-vram"><span id="vram-text">显存 —</span></span>
+      <span class="pill" id="pill-queue"><span id="queue-text">队列 0</span></span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+<div class="grid">
+
+  <!-- ══════════════ 左：输入 ══════════════ -->
+  <div>
+    <div class="card">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>
+        画面描述
+      </h3>
+
+      <div class="field">
+        <label for="prompt">核心提示词</label>
+        <textarea id="prompt" placeholder="例：斗笠麻袍之人立于瓦顶，远山雾气弥漫，逆光剪影"></textarea>
+        <div class="hint">这是唯一必填项。会自动拼上胡金铨武侠美学的风格底座与首帧图 / 视频三段式结构。</div>
+      </div>
+
+      <div class="field">
+        <label for="motion">运动描述</label>
+        <input type="text" id="motion" placeholder="例：缓慢转身，衣袂被风扬起">
+        <div class="hint">镜头运动与主体动作，会被并进视频段的第一行。</div>
+      </div>
+
+      <div class="field">
+        <label for="sound">音效描述</label>
+        <input type="text" id="sound" placeholder="留空则按提示词自动派生">
+        <div class="hint">留空时从描述里匹配 12 条中英关键词，确定性映射成环境声段落。</div>
+      </div>
+
+      <div class="field">
+        <label>参考图</label>
+        <div class="filebox">
+          <input type="file" id="refs" accept="image/png,image/jpeg,image/webp" multiple>
+          <div class="filelist" id="reflist"></div>
+        </div>
+        <div class="hint">参考图是锚点——上传角色定妆照，出来的脸才稳。可多张，上限 4 张。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-2.9 1.2V21a2 2 0 11-4 0v-.1A1.7 1.7 0 007 19.4a1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00-1.2-2.9H1a2 2 0 110-4h.1A1.7 1.7 0 002.6 7a1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H7a1.7 1.7 0 001-1.5V1a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V7a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>
+        生成参数
+      </h3>
+
+      <div class="row">
+        <div class="field">
+          <label for="frames">帧数</label>
+          <select id="frames">
+            <option value="5">5 帧（0.2s）</option>
+            <option value="22">22 帧（0.9s）</option>
+            <option value="39">39 帧（1.6s）</option>
+            <option value="56">56 帧（2.3s）</option>
+            <option value="73" selected>73 帧（3.0s）</option>
+            <option value="90">90 帧（3.8s）</option>
+          </select>
+          <div class="hint">H3 只接受 17k+5 网格。</div>
+        </div>
+        <div class="field">
+          <label for="seed">种子</label>
+          <input type="number" id="seed" placeholder="留空自动">
+          <div class="hint">留空按提示词派生，同词同画面。</div>
+        </div>
+        <div class="field">
+          <label for="lufs">目标响度</label>
+          <input type="number" id="lufs" value="0" step="1">
+          <div class="hint">LUFS，0 = 不处理。原生音效偏轻。</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="name">片段名</label>
+        <input type="text" id="name" placeholder="留空自动生成">
+        <div class="hint">决定产物文件名 <span class="mono">work/clip/&lt;名字&gt;.mp4</span>。</div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="btn-run">生成短片</button>
+        <button class="ghost" id="btn-preview">预览提示词</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ 右：结果 ══════════════ -->
+  <div>
+    <div class="card">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M2 8h20M8 4v14"/></svg>
+        生成结果
+      </h3>
+
+      <div class="stage">
+        <div class="bar" id="bar"><i></i></div>
+        <div class="txt" id="statetext">尚未提交任何任务。</div>
+      </div>
+
+      <div id="errbox" class="errbox" style="display:none"></div>
+
+      <div id="result">
+        <div class="empty">填好左边的描述，点「生成短片」。<br>本机实测：出图约 80 秒，出视频约 4 分半。</div>
+      </div>
+
+      <details class="prompts" id="promptbox" style="display:none">
+        <summary>查看实际拼出的提示词</summary>
+        <div style="padding:0 14px 14px">
+          <div class="grp"><b>首帧图</b><pre id="p-image"></pre></div>
+          <div class="grp"><b>视频（三段式）</b><pre id="p-video"></pre></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+        运行日志
+      </h3>
+      <div class="logbox" id="log"></div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        最近任务
+      </h3>
+      <div id="history"><div class="empty" style="padding:20px">还没有任务记录。</div></div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  <span class="mono">h3.web</span> · 后端复用 <span class="mono">h3.clip.run_clip</span>，网页版与命令行产物一致 ·
+  生成严格串行（8GB 显存不能并行采样）· 产物落在 <span class="mono">work/clip/</span>
+</footer>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let refPaths = [];
+let pollTimer = null;
+let activeJob = null;
+
+/* ---------- 提示 ---------- */
+let toastTimer = null;
+function toast(msg, bad) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (bad ? " bad" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 4200);
+}
+function logLine(text, cls) {
+  const box = $("log");
+  const t = new Date();
+  const stamp = String(t.getHours()).padStart(2,"0") + ":" +
+                String(t.getMinutes()).padStart(2,"0") + ":" +
+                String(t.getSeconds()).padStart(2,"0");
+  const div = document.createElement("div");
+  div.innerHTML = '<span class="t">[' + stamp + ']</span> ' +
+                  (cls ? '<span class="' + cls + '">' : '') +
+                  escapeHtml(text) + (cls ? '</span>' : '');
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+/* ---------- 健康状态 ---------- */
+async function pollHealth() {
+  try {
+    const r = await fetch("/api/health");
+    const h = await r.json();
+    const pill = $("pill-comfy");
+    if (h.comfy) {
+      pill.className = "pill ok";
+      $("comfy-text").textContent = "ComfyUI 在线";
+      if (h.vram_total) {
+        $("vram-text").textContent =
+          "显存 " + (h.vram_used / 1e9).toFixed(1) + " / " + (h.vram_total / 1e9).toFixed(1) + " GB";
+      } else {
+        $("vram-text").textContent = "显存 —";
+      }
+    } else {
+      pill.className = "pill bad";
+      $("comfy-text").textContent = "ComfyUI 离线";
+      $("vram-text").textContent = "显存 —";
+    }
+    $("queue-text").textContent = "队列 " + h.queue;
+  } catch (e) {
+    $("pill-comfy").className = "pill bad";
+    $("comfy-text").textContent = "服务未响应";
+  }
+}
+
+/* ---------- 参考图上传 ---------- */
+$("refs").addEventListener("change", async (ev) => {
+  const files = Array.from(ev.target.files || []);
+  for (const f of files) {
+    if (refPaths.length >= 4) { toast("参考图最多 4 张", true); break; }
+    const fd = new FormData();
+    fd.append("file", f);
+    try {
+      const r = await fetch("/api/uploads", { method: "POST", body: fd });
+      if (!r.ok) throw new Error((await r.json()).detail || "上传失败");
+      const data = await r.json();
+      refPaths.push(data.path);
+      logLine("已上传参考图 " + f.name + " → " + data.path);
+      renderRefs();
+    } catch (e) {
+      toast("参考图上传失败：" + e.message, true);
+    }
+  }
+  ev.target.value = "";
+});
+
+function renderRefs() {
+  const box = $("reflist");
+  box.innerHTML = "";
+  refPaths.forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "filerow";
+    row.innerHTML = '<span class="mono">' + escapeHtml(p.split(/[\\/]/).pop()) + '</span>' +
+                    '<span class="dim">P' + (i + 1) + '</span>';
+    const btn = document.createElement("button");
+    btn.textContent = "移除";
+    btn.onclick = () => { refPaths.splice(i, 1); renderRefs(); };
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+
+/* ---------- 提示词预览 ---------- */
+$("btn-preview").onclick = async () => {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) { toast("先写一句提示词", true); return; }
+  try {
+    const r = await fetch("/api/prompts", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        prompt, motion: $("motion").value.trim(),
+        sound: $("sound").value.trim(), refs_count: refPaths.length,
+      }),
+    });
+    const data = await r.json();
+    $("p-image").textContent = data.image;
+    $("p-video").textContent = data.video;
+    $("promptbox").style.display = "";
+    $("promptbox").open = true;
+    $("promptbox").scrollIntoView({behavior: "smooth", block: "nearest"});
+    logLine("已拼出提示词（未生成）");
+  } catch (e) {
+    toast("预览失败：" + e.message, true);
+  }
+};
+
+/* ---------- 提交生成 ---------- */
+$("btn-run").onclick = async () => {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) { toast("先写一句提示词", true); $("prompt").focus(); return; }
+
+  const payload = {
+    prompt: prompt,
+    motion: $("motion").value.trim(),
+    sound: $("sound").value.trim(),
+    name: $("name").value.trim(),
+    frames: parseInt($("frames").value, 10),
+    seed: $("seed").value === "" ? null : parseInt($("seed").value, 10),
+    normalize_lufs: parseFloat($("lufs").value || "0"),
+    refs: refPaths,
+  };
+
+  $("btn-run").disabled = true;
+  $("errbox").style.display = "none";
+  setStage(0, "提交中…", false);
+  logLine("提交任务：" + prompt);
+
+  try {
+    const r = await fetch("/api/clips", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.detail || ("HTTP " + r.status));
+    }
+    const job = await r.json();
+    activeJob = job.id;
+    logLine("任务已受理 id=" + job.id + " 名称=" + job.name);
+    pollJob(job.id);
+  } catch (e) {
+    showError("提交失败：" + e.message);
+    setStage(0, "提交失败", false);
+    $("btn-run").disabled = false;
+  }
+};
+
+function pollJob(id) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/clips/" + id);
+      const j = await r.json();
+      renderJob(j);
+      if (j.status === "queued" || j.status === "running") {
+        pollJob(id);
+      } else {
+        $("btn-run").disabled = false;
+        loadHistory();
+        pollHealth();
+      }
+    } catch (e) {
+      logLine("轮询失败：" + e.message, "e");
+      pollJob(id);
+    }
+  }, 1200);
+}
+
+function renderJob(j) {
+  if (j.logs && j.logs.length) {
+    const last = j.logs[j.logs.length - 1];
+    if (last && !$("log").dataset.lastLogged) { /* noop */ }
+    $("log").dataset.lastLogged = j.logs.length;
+  }
+  const texts = {
+    queued: "排队中…", running: "生成中…", done: "完成", error: "失败"
+  };
+  const pct = j.status === "done" ? 100 : (j.status === "running" ? 62 : 18);
+  setStage(pct, texts[j.status] + " · " + (j.name || ""), j.status === "running");
+
+  if (j.error) { showError(j.error); }
+
+  if (j.prompts) {
+    $("p-image").textContent = j.prompts.image || "";
+    $("p-video").textContent = j.prompts.video || "";
+    $("promptbox").style.display = "";
+  }
+  if (j.status === "done") {
+    const res = $("result");
+    res.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "result";
+    if (j.video) {
+      const v = document.createElement("video");
+      v.src = j.video; v.controls = true; v.playsInline = true;
+      box.appendChild(v);
+    }
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const grow = document.createElement("div");
+    grow.className = "grow";
+    grow.innerHTML = '<div class="mono" style="color:#14171e">' +
+                     escapeHtml(j.name) + '.mp4</div>' +
+                     '<div class="dim">用时 ' + j.seconds + 's' +
+                     (j.audio_gain_db ? ' · 音频 +' + j.audio_gain_db + ' dB' : '') + '</div>';
+    meta.appendChild(grow);
+    if (j.image) {
+      const a = document.createElement("a");
+      a.href = j.image; a.target = "_blank";
+      a.innerHTML = '<button>看首帧图</button>';
+      meta.appendChild(a);
+    }
+    if (j.video) {
+      const a = document.createElement("a");
+      a.href = j.video; a.download = j.name + ".mp4";
+      a.innerHTML = '<button>下载</button>';
+      meta.appendChild(a);
+    }
+    box.appendChild(meta);
+    res.appendChild(box);
+  }
+}
+
+function setStage(pct, text, busy) {
+  const bar = $("bar");
+  bar.querySelector("i").style.width = pct + "%";
+  bar.className = "bar" + (busy ? " busy" : "");
+  $("statetext").textContent = text;
+}
+function showError(msg) {
+  const b = $("errbox");
+  b.textContent = msg;
+  b.style.display = "";
+  logLine(msg, "e");
+}
+
+/* ---------- 历史 ---------- */
+async function loadHistory() {
+  try {
+    const r = await fetch("/api/clips");
+    const data = await r.json();
+    const box = $("history");
+    if (!data.jobs || !data.jobs.length) {
+      box.innerHTML = '<div class="empty" style="padding:20px">还没有任务记录。</div>';
+      return;
+    }
+    const rows = data.jobs.map((j) => {
+      const badge = {queued: "排队", running: "生成中", done: "完成", error: "失败"}[j.status];
+      const color = {queued: "#7c7a72", running: "#c97b3f", done: "#2f6f5e", error: "#b4433f"}[j.status];
+      return '<tr class="clickable" data-id="' + j.id + '">' +
+             '<td class="mono" style="white-space:nowrap">' + new Date(j.created * 1000)
+               .toLocaleTimeString("zh-CN", {hour12: false}) + '</td>' +
+             '<td>' + escapeHtml(j.name) + '</td>' +
+             '<td style="color:' + color + ';white-space:nowrap">' + badge + '</td>' +
+             '<td class="dim" style="text-align:right">' + j.seconds + 's</td>' +
+             '</tr>';
+    }).join("");
+    box.innerHTML = '<table><thead><tr><th>时间</th><th>片段</th><th>状态</th><th style="text-align:right">用时</th></tr></thead>' +
+                    '<tbody>' + rows + '</tbody></table>';
+    box.querySelectorAll("tr.clickable").forEach((tr) => {
+      tr.onclick = () => {
+        activeJob = tr.dataset.id;
+        fetch("/api/clips/" + activeJob).then((r) => r.json()).then((j) => {
+          renderJob(j);
+          $("result").scrollIntoView({behavior: "smooth", block: "nearest"});
+        });
+      };
+    });
+  } catch (e) { /* 静默 */ }
+}
+
+/* ---------- 启动 ---------- */
+logLine("页面就绪");
+pollHealth();
+loadHistory();
+setInterval(pollHealth, 5000);
+setInterval(loadHistory, 10000);
+</script>
+</body>
+</html>

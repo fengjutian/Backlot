@@ -1,0 +1,411 @@
+"""FastAPI 输入页的后端实现。
+
+页面只做三件事：**收集参数 → 排队执行 → 展示产物**。
+真正干活的还是 :func:`h3.clip.run_clip`，所以网页版和
+``python -m h3 clip`` 出来的东西完全一致。
+
+并发模型刻意做成**单 worker 队列**：8GB 显存下同时跑两个采样会 OOM，
+所以生成必须严格串行。用户点十次提交，就是排十条队，不是开十个线程。
+
+路由一览
+--------
+
+===========================  ============================================
+``GET  /``                   输入页
+``GET  /api/health``         ComfyUI 在线状态 + 显存占用
+``POST /api/prompts``        只拼提示词、不生成（预览三段式结构）
+``POST /api/uploads``        上传参考图，返回可用的路径
+``POST /api/clips``          提交生成任务，返回 job id
+``GET  /api/clips``          任务列表
+``GET  /api/clips/{id}``     单个任务状态（日志、产物）
+``GET  /media/{name}``       取首帧图 / 视频产物
+===========================  ============================================
+"""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from .. import clip as clip_mod
+from .. import prompts as prompts_mod
+from ..client import ComfyClient
+from ..config import Settings
+
+#: 静态资源目录（输入页）
+STATIC_DIR = Path(__file__).parent / "static"
+
+#: 允许的帧数：H3 只吃 17k+5 网格
+VALID_FRAMES = (5, 22, 39, 56, 73, 90, 107)
+
+
+# --------------------------------------------------------------------------
+# 请求 / 响应模型
+# --------------------------------------------------------------------------
+
+
+class ClipRequest(BaseModel):
+    """一次生成的参数。字段和 ``h3 clip`` 的命令行参数一一对应。"""
+
+    prompt: str = Field(..., min_length=1, max_length=2000, description="核心提示词")
+    motion: str = Field("", max_length=500, description="运动描述")
+    sound: str = Field("", max_length=500, description="音效描述，留空自动派生")
+    video_prompt: str = Field("", max_length=4000, description="自定义视频提示词")
+    name: str = Field("", max_length=64, description="片段名，留空自动生成")
+    frames: int = Field(73, description="帧数，必须落在 17k+5 网格")
+    seed: int | None = Field(None, description="种子，留空按提示词确定性派生")
+    normalize_lufs: float = Field(0.0, description="目标响度 LUFS，0 = 不处理")
+    refs: list[str] = Field(default_factory=list, description="参考图路径")
+    skip_image: bool = Field(False, description="跳过出图，复用已有首帧图")
+    width: int = Field(2048, description="首帧图宽度，32 的倍数")
+    height: int = Field(864, description="首帧图高度，32 的倍数")
+
+
+class PromptRequest(BaseModel):
+    """只拼提示词，不生成。"""
+
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    motion: str = Field("", max_length=500)
+    sound: str = Field("", max_length=500)
+    refs_count: int = Field(0, ge=0, le=4)
+
+
+# --------------------------------------------------------------------------
+# 任务
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class Job:
+    """一次生成任务的完整状态。"""
+
+    id: str
+    name: str
+    prompt: str
+    status: str = "queued"  # queued | running | done | error
+    logs: list[str] = field(default_factory=list)
+    error: str = ""
+    image: str = ""  # /media/ 下的文件名
+    video: str = ""
+    seconds: float = 0.0
+    audio_gain_db: float = 0.0
+    created: float = field(default_factory=time.time)
+    prompts: dict[str, str] | None = None
+
+    def snapshot(self) -> dict[str, Any]:
+        """给前端看的快照（JSON 友好）。"""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "prompt": self.prompt,
+            "status": self.status,
+            "logs": list(self.logs),
+            "error": self.error,
+            "image": f"/media/{self.image}" if self.image else "",
+            "video": f"/media/{self.video}" if self.video else "",
+            "seconds": round(self.seconds, 2),
+            "audio_gain_db": round(self.audio_gain_db, 2),
+            "created": self.created,
+            "prompts": self.prompts,
+        }
+
+
+class JobManager:
+    """**单 worker** 的任务队列。
+
+    只有一个线程在跑生成——这是显存约束逼出来的，不是偷懒。
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._jobs: dict[str, Job] = {}
+        self._order: list[str] = []
+        self._lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="h3-web")
+        self._counter = 0
+
+    # -- 查询 ------------------------------------------------------------
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def list(self, limit: int = 50) -> list[Job]:
+        with self._lock:
+            ids = list(reversed(self._order))[:limit]
+            return [self._jobs[i] for i in ids if i in self._jobs]
+
+    def queue_depth(self) -> int:
+        """排队中 + 运行中的任务数。"""
+        with self._lock:
+            return sum(1 for j in self._jobs.values() if j.status in {"queued", "running"})
+
+    # -- 提交 ------------------------------------------------------------
+
+    def submit(self, req: ClipRequest) -> Job:
+        if req.frames not in VALID_FRAMES:
+            raise HTTPException(
+                400,
+                f"帧数必须落在 17k+5 网格上（{'/'.join(map(str, VALID_FRAMES))}），"
+                f"收到 {req.frames}",
+            )
+        if req.width % 32 or req.height % 32:
+            raise HTTPException(400, "分辨率必须是 32 的倍数")
+
+        core = req.prompt.strip()
+        name = self._resolve_name(req.name or clip_mod.slugify(core))
+        job_id = uuid.uuid4().hex[:12]
+        job = Job(id=job_id, name=name, prompt=core)
+        with self._lock:
+            self._jobs[job_id] = job
+            self._order.append(job_id)
+        self._pool.submit(self._run, job, req)
+        return job
+
+    def _resolve_name(self, base: str) -> str:
+        """片段名去重，避免把上一条产物覆盖掉。"""
+        base = clip_mod.slugify(base) or "clip"
+        clips = self.settings.clips_dir
+        target = clips / f"{base}.mp4"
+        if not target.exists():
+            return base
+        with self._lock:
+            self._counter += 1
+            n = self._counter
+        return f"{base}-{n:02d}"
+
+    # -- 执行 ------------------------------------------------------------
+
+    def _run(self, job: Job, req: ClipRequest) -> None:
+        job.status = "running"
+        started = time.time()
+
+        def log(message: str) -> None:
+            text = message.strip()
+            if text:
+                job.logs.append(text)
+
+        try:
+            client = ComfyClient(self.settings.server)
+            if not client.ping():
+                raise RuntimeError(
+                    f"连不上 ComfyUI（{self.settings.server}）。"
+                    "请先启动：python main.py --preview-method none "
+                    "--use-split-cross-attention --reserve-vram 1.0 --disable-metadata --port 8188"
+                )
+
+            refs = [self._resolve_ref(r) for r in req.refs]
+            for ref in refs:
+                if not ref.is_file():
+                    raise FileNotFoundError(f"参考图不存在: {ref}")
+
+            result = clip_mod.run_clip(
+                client,
+                self.settings,
+                core=req.prompt.strip(),
+                name=job.name,
+                refs=refs,
+                frames=req.frames,
+                seed=req.seed,
+                motion=req.motion,
+                video_prompt=req.video_prompt or None,
+                soundscape=req.sound or None,
+                width=req.width,
+                height=req.height,
+                skip_image=req.skip_image,
+                normalize_lufs=req.normalize_lufs,
+                log=log,
+            )
+
+            if result.prompts is not None:
+                job.prompts = {
+                    "image": result.prompts.image,
+                    "video": result.prompts.video,
+                    "soundscape": result.prompts.soundscape,
+                }
+            if result.image is not None and result.image.is_file():
+                job.image = result.image.name
+            if result.video is not None and result.video.is_file():
+                job.video = result.video.name
+            job.audio_gain_db = result.audio_gain_db
+
+            if result.ok:
+                job.status = "done"
+                job.logs.append(f"完成，用时 {result.seconds:.1f}s")
+            else:
+                job.status = "error"
+                job.error = result.detail or "生成失败"
+        except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
+            job.status = "error"
+            job.error = f"{type(exc).__name__}: {exc}"[:500]
+        finally:
+            job.seconds = time.time() - started
+
+    def _resolve_ref(self, raw: str) -> Path:
+        """参考图路径：绝对路径原样用，相对路径按 work 目录解析。"""
+        p = Path(raw)
+        if p.is_absolute():
+            return p
+        return (self.settings.work_dir / p).resolve()
+
+    def shutdown(self) -> None:
+        """关掉线程池（应用退出时调用）。"""
+        self._pool.shutdown(wait=False)
+
+
+# --------------------------------------------------------------------------
+# 应用
+# --------------------------------------------------------------------------
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """构造 FastAPI 应用。"""
+    settings = settings or Settings()
+    settings.ensure_dirs()
+
+    manager = JobManager(settings)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        manager.shutdown()
+
+    app = FastAPI(
+        title="空山剑影 · H3 输入页",
+        description="给一段描述，本地生成带音效的武侠短片。",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.jobs = manager
+
+    # -- 页面 ----------------------------------------------------------
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        page = STATIC_DIR / "index.html"
+        if not page.is_file():
+            raise HTTPException(500, f"页面文件缺失: {page}")
+        return FileResponse(page)
+
+    # -- 状态 ----------------------------------------------------------
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        """ComfyUI 在不在、显存用了多少、队列有多长。"""
+        client = ComfyClient(settings.server)
+        online = False
+        used = total = 0
+        if client.ping():
+            online = True
+            used, total = client.vram_snapshot()
+        return {
+            "comfy": online,
+            "server": settings.server,
+            "vram_used": used,
+            "vram_total": total,
+            "queue": manager.queue_depth(),
+            "work_dir": str(settings.work_dir),
+        }
+
+    # -- 提示词预览 ----------------------------------------------------
+
+    @app.post("/api/prompts")
+    def preview_prompts(req: PromptRequest) -> dict[str, Any]:
+        """只拼提示词，不跑生成。
+
+        用来让人**看清楚三段式结构**（画面 / 环境声 / 配乐）长什么样，
+        以及风格底座是怎么被拼进去的。
+        """
+        texts = clip_mod.compose_clip_prompts(
+            req.prompt.strip(),
+            refs_count=req.refs_count,
+            motion=req.motion,
+            soundscape=req.sound or None,
+            style=prompts_mod.STYLE_BIBLE,
+        )
+        return {
+            "image": texts.image,
+            "video": texts.video,
+            "soundscape": texts.soundscape,
+        }
+
+    # -- 参考图上传 ----------------------------------------------------
+
+    @app.post("/api/uploads")
+    async def upload_ref(file: UploadFile = File(...)) -> dict[str, Any]:
+        """上传一张参考图，返回一个可直接填进 ``refs`` 的相对路径。"""
+        original = Path(file.filename or "ref.png")
+        suffix = original.suffix.lower()
+        if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+            raise HTTPException(400, f"不支持的图片格式: {suffix or '(无)'}")
+
+        target_dir = settings.clips_dir / "_uploads"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{uuid.uuid4().hex[:10]}{suffix}"
+
+        data = await file.read()
+        if not data:
+            raise HTTPException(400, "文件是空的")
+        target.write_bytes(data)
+        return {
+            "path": str(target.relative_to(settings.work_dir)),
+            "bytes": len(data),
+        }
+
+    # -- 提交生成 ------------------------------------------------------
+
+    @app.post("/api/clips", status_code=202)
+    def create_clip(req: ClipRequest) -> dict[str, Any]:
+        """提交一个生成任务，立刻返回 job id（不阻塞）。"""
+        if not req.prompt.strip():
+            raise HTTPException(400, "提示词不能为空")
+        job = manager.submit(req)
+        return job.snapshot()
+
+    @app.get("/api/clips")
+    def list_clips(limit: int = 50) -> dict[str, Any]:
+        jobs = manager.list(limit=max(1, min(limit, 200)))
+        return {"jobs": [j.snapshot() for j in jobs]}
+
+    @app.get("/api/clips/{job_id}")
+    def get_clip(job_id: str) -> dict[str, Any]:
+        job = manager.get(job_id)
+        if job is None:
+            raise HTTPException(404, "任务不存在")
+        return job.snapshot()
+
+    # -- 产物 ----------------------------------------------------------
+
+    @app.get("/media/{filename}")
+    def media(filename: str) -> FileResponse:
+        """取首帧图 / 视频。路径被限制在 ``work/clip`` 内。"""
+        root = settings.clips_dir.resolve()
+        target = (root / filename).resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(400, "非法路径")
+        if not target.is_file():
+            raise HTTPException(404, f"文件不存在: {filename}")
+        return FileResponse(target)
+
+    return app
+
+
+def copy_static_to(target: Path) -> Path:
+    """把静态资源拷到别处（给不想带源码的场景用）。"""
+    target.mkdir(parents=True, exist_ok=True)
+    for item in STATIC_DIR.iterdir():
+        if item.is_file():
+            shutil.copy2(item, target / item.name)
+    return target

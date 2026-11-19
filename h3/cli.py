@@ -8,6 +8,7 @@
     python -m h3 gen video           # 出 10 段带音效视频
     python -m h3 assemble            # 合成成片
     python -m h3 contact             # 生成缩略图墙（HTML）
+    python -m h3 web                 # 起浏览器输入页（FastAPI）
     python -m h3 all                 # 一条龙跑完
 """
 
@@ -310,6 +311,38 @@ def cmd_clip(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_web(args: argparse.Namespace) -> int:
+    """``h3 web`` —— 起一个浏览器输入页（FastAPI + uvicorn）。
+
+    页面复用 :func:`h3.clip.run_clip`，所以网页版出来的片子
+    和 ``python -m h3 clip`` 一模一样。
+    """
+    try:
+        import uvicorn
+    except ImportError:
+        _echo("缺少 uvicorn。装一下：")
+        _echo("    pip install fastapi uvicorn python-multipart")
+        _echo("（python-multipart 是参考图上传用的）")
+        return 1
+    try:
+        from .web.app import create_app
+    except ImportError as exc:
+        _echo(f"缺少 FastAPI 相关依赖：{exc}")
+        _echo("    pip install fastapi uvicorn python-multipart")
+        return 1
+
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+    app = create_app(settings)
+
+    _echo(f"输入页   http://{args.host}:{args.port}")
+    _echo(f"ComfyUI  {settings.server}")
+    _echo(f"产物目录 {settings.work_dir}")
+    _echo("Ctrl+C 停止")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def cmd_dump_graph(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
     if args.shot:
@@ -606,6 +639,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video-sigma-shift", action="store_true",
                    help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
     p.set_defaults(func=cmd_clip)
+
+    p = sub.add_parser(
+        "web", parents=[common],
+        help="起浏览器输入页（需 pip install fastapi uvicorn python-multipart）",
+    )
+    p.add_argument("--host", default="127.0.0.1", help="监听地址，默认只绑本地")
+    p.add_argument("--port", type=int, default=8080, help="端口，默认 8080")
+    p.set_defaults(func=cmd_web)
 
     p = sub.add_parser("assemble", parents=[common], help="合成成片")
     p.add_argument("--out", help="输出路径")
