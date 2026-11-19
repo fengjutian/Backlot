@@ -303,6 +303,8 @@ const $ = (id) => document.getElementById(id);
 let refPaths = [];
 let pollTimer = null;
 let activeJob = null;
+let renderedFor = null;   // 当前渲染日志的任务 id
+let renderedLogs = 0;     // 已经渲染过的日志行数
 
 /* ---------- 提示 ---------- */
 let toastTimer = null;
@@ -484,10 +486,11 @@ function pollJob(id) {
 }
 
 function renderJob(j) {
-  if (j.logs && j.logs.length) {
-    const last = j.logs[j.logs.length - 1];
-    if (last && !$("log").dataset.lastLogged) { /* noop */ }
-    $("log").dataset.lastLogged = j.logs.length;
+  // 把任务日志追加到「运行日志」面板里（只追加新增行，切任务时重置）
+  if (j.id !== renderedFor) { renderedFor = j.id; renderedLogs = 0; }
+  if (j.logs && j.logs.length > renderedLogs) {
+    for (let i = renderedLogs; i < j.logs.length; i++) logLine(j.logs[i]);
+    renderedLogs = j.logs.length;
   }
   const texts = {
     queued: "排队中…", running: "生成中…", done: "完成", error: "失败"
@@ -552,12 +555,20 @@ function showError(msg) {
 }
 
 /* ---------- 历史 ---------- */
+let lastHistoryKey = "";
 async function loadHistory() {
   try {
     const r = await fetch("/api/clips");
     const data = await r.json();
+    const jobs = data.jobs || [];
+    // 只有内容真的变了才重画 DOM——否则每 10 秒一次的刷新会打断点击、
+    // 打断选中文本，还会让元素引用失效。
+    const key = jobs.map((j) => j.id + ":" + j.status + ":" + j.seconds).join("|");
+    if (key === lastHistoryKey) return;
+    lastHistoryKey = key;
+
     const box = $("history");
-    if (!data.jobs || !data.jobs.length) {
+    if (!jobs.length) {
       box.innerHTML = '<div class="empty" style="padding:20px">还没有任务记录。</div>';
       return;
     }
