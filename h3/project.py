@@ -18,10 +18,15 @@
 一个项目是 ``h3/projects/<name>.py``，模块里暴露一个 :class:`Project`::
 
     from h3.project import Project, ProjectShot
+    from h3.assets import Asset
 
     PROJECT = Project(
         name="demo",
         title="示例",
+        assets=(
+            Asset(id="A1", title="定妆照", width=2048, height=2048,
+                  seed=1, prompt="..."),
+        ),
         shots=(
             ProjectShot(id="S01", title="起", core="...", frames=39),
             ...
@@ -30,6 +35,13 @@
 
 用 Python 模块而不是 JSON，是为了能在项目文件里写清楚每一镜的设计意图
 （为什么用这个机位、为什么这一镜要拉长）—— 那些注释比参数本身更值钱。
+
+**资产跟着项目走**
+----------------
+
+项目可以自带资产底图（定妆照）：:attr:`Project.assets` 里定义，
+用 ``h3 project assets <name>`` 生成，产物落在 ``work/assets/<id>.png``。
+这样换题材时不必去改《空山剑影》的制片计划（:mod:`h3.plan`）。
 
 **帧数**
 --------
@@ -44,6 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import prompts as prompts_mod
+from .assets import Asset
 
 #: 项目文件所在目录
 PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
@@ -125,6 +138,15 @@ class Project:
     """一条短片。
 
     :param style: 风格底座名字（``styles/<name>.txt``）。``None`` = 用默认底座。
+    :param assets: **这个项目自带的资产底图**（定妆照之类）。
+
+        项目模式原本没有这一项——项目只能引用 ``work/assets/`` 里
+        已经存在的图，没法自己生成。换题材时这就成了死结：
+        赛博剑客线要 A6/A7 两张定妆照，但它们既不属于《空山剑影》的
+        资产表，也不该挂到那张计划底下。
+
+        现在资产跟着项目走：``h3 project assets <name>`` 直接把这里
+        定义的资产生成为 ``work/assets/<id>.png``。
     :param asset_refs: 本项目用到的资产 id。运行时会去 ``work/assets/`` 找。
     :param target_lufs: 成片的目标响度。``0`` = 不处理。
     """
@@ -133,6 +155,7 @@ class Project:
     title: str
     shots: tuple[ProjectShot, ...] = field(default_factory=tuple)
     style: str | None = None
+    assets: tuple[Asset, ...] = ()
     asset_refs: tuple[str, ...] = ()
     target_lufs: float = -20.0
     note: str = ""
@@ -145,6 +168,11 @@ class Project:
             if shot.id in seen:
                 raise ValueError(f"项目 {self.name} 里镜 id 重复：{shot.id}")
             seen.add(shot.id)
+        asset_ids: set[str] = set()
+        for asset in self.assets:
+            if asset.id in asset_ids:
+                raise ValueError(f"项目 {self.name} 里资产 id 重复：{asset.id}")
+            asset_ids.add(asset.id)
 
     @property
     def duration(self) -> float:
@@ -159,6 +187,13 @@ class Project:
         for s in self.shots:
             if s.id == shot_id:
                 return s
+        return None
+
+    def asset(self, asset_id: str) -> Asset | None:
+        """按 id 找项目自带的资产定义。找不到返回 ``None``。"""
+        for a in self.assets:
+            if a.id == asset_id:
+                return a
         return None
 
     def timeline(self) -> list[tuple[float, float, ProjectShot]]:

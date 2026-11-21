@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from h3 import clip, project, project_runner, prompts
+from h3 import clip, project, project_runner, prompts, runner
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,6 +35,16 @@ NEGATION_PATTERN = re.compile(
 def dragon():
     """龙门客栈项目。"""
     return project.load_project("dragon-inn")
+
+
+@pytest.fixture(scope="module", params=project.list_projects())
+def any_project(request):
+    """仓库里**每一个**项目。
+
+    下面几条「铁律」不只对龙门客栈成立——否定词、空镜三件套、
+    参考图占位符，任何新项目都得满足。所以这些检查是按项目参数化的。
+    """
+    return project.load_project(request.param)
 
 
 # --------------------------------------------------------------------------
@@ -217,12 +227,12 @@ def test_continuity_phrase_present(dragon):
     assert any(phrase in t for t in texts), "接力链里没有连续性声明"
 
 
-def test_empty_shot_mentions_no_body_parts(dragon):
+def test_empty_shot_mentions_no_body_parts(any_project):
     """空镜里连「人」和身体部件都不能提——H3-Image 没有负向通道。
 
     按**单词**匹配——``handles``（刀柄）里含 ``hand``，那是器物不是人。
     """
-    last = dragon.shots[-1]
+    last = any_project.shots[-1]
     banned = ["man", "woman", "person", "people", "body", "hand", "face",
               "figure", "silhouette", "shadow", "figure"]
     low = last.core.lower()
@@ -230,9 +240,9 @@ def test_empty_shot_mentions_no_body_parts(dragon):
     assert not offenders, f"空镜描述里出现了人物相关词：{offenders}"
 
 
-def test_empty_shot_weapons_are_dropped_not_lying_crossed(dragon):
+def test_empty_shot_weapons_are_dropped_not_lying_crossed(any_project):
     """「描述一件武器」就会顺手画出拿着它的人。"""
-    last = dragon.shots[-1]
+    last = any_project.shots[-1]
     assert "dropped" in last.core
     assert "lying crossed" not in last.core
 
@@ -242,24 +252,77 @@ def test_empty_shot_weapons_are_dropped_not_lying_crossed(dragon):
 # --------------------------------------------------------------------------
 
 
-def test_no_shot_core_contains_negation(dragon):
+def test_no_shot_core_contains_negation(any_project):
     """场景描述里不能出现否定词——H3-Image 无负向通道。"""
     offenders = []
-    for shot in dragon.shots:
+    for shot in any_project.shots:
         found = NEGATION_PATTERN.findall(shot.core)
         if found:
             offenders.append(f"{shot.id}: {found}")
     assert not offenders, "场景描述里出现否定词：\n  " + "\n  ".join(offenders)
 
 
-def test_shot_motion_contains_no_negation(dragon):
+def test_shot_motion_contains_no_negation(any_project):
     """运动描述也是描述——否定词同样会反向激活。"""
     offenders = []
-    for shot in dragon.shots:
+    for shot in any_project.shots:
         found = NEGATION_PATTERN.findall(shot.motion)
         if found:
             offenders.append(f"{shot.id}: {found}")
     assert not offenders, "运动描述里出现否定词：\n  " + "\n  ".join(offenders)
+
+
+# --------------------------------------------------------------------------
+# 参考图占位符：挂了就必须被引用
+# --------------------------------------------------------------------------
+
+
+def test_no_unresolved_picture_slot(any_project):
+    """``{P1}`` / ``{P2}`` 必须全部换成 ``<Picture N>``。
+
+    漏一个占位符，模型收到的是一段字面量 ``{P1}``，
+    那一整张参考图就白挂了。
+    """
+    offenders = []
+    for shot in any_project.shots:
+        texts = clip.compose_clip_prompts(shot.core, refs_count=len(shot.refs))
+        leftover = re.findall(r"\{P\d\}", texts.image)
+        if leftover:
+            offenders.append(f"{shot.id}: {leftover}")
+    assert not offenders, "提示词里有没替换的占位符：\n  " + "\n  ".join(offenders)
+
+
+def test_asset_refs_are_referenced_in_prompt(any_project):
+    """**定妆照必须被点名**，否则模型不知道它是哪个人。
+
+    这是实测踩到的坑：赛博剑客线第一镜挂了两张定妆照（A6 剑客 /
+    A7 仿生战士），提示词里却一个 ``<Picture N>`` 都没写——
+    模型收到两张图和一段文字，但**不知道哪张对应谁**。
+    接力帧（``prev``）可以不点名：它提供的是场景和光线，
+    模型会自然用上（龙门客栈镜 8 就是这么用的）。
+    """
+    offenders = []
+    for shot in any_project.shots:
+        if not shot.asset_refs:
+            continue
+        texts = clip.compose_clip_prompts(shot.core, refs_count=len(shot.refs))
+        for pos, ref in enumerate(shot.refs, start=1):
+            if ref == "prev":
+                continue
+            if f"<Picture {pos}>" not in texts.image:
+                offenders.append(f"{shot.id}: {ref}（<Picture {pos}>）没被引用")
+    assert not offenders, "定妆照挂上了但没在提示词里点名：\n  " + "\n  ".join(offenders)
+
+
+def test_shot_asset_refs_are_declared_in_project(any_project):
+    """镜引用的资产 id 必须在项目的 ``asset_refs`` 里声明。"""
+    declared = set(any_project.asset_refs)
+    offenders = []
+    for shot in any_project.shots:
+        for ref in shot.asset_refs:
+            if ref not in declared:
+                offenders.append(f"{shot.id}: {ref}")
+    assert not offenders, "镜引用了未声明的资产：\n  " + "\n  ".join(offenders)
 
 
 def test_style_bible_negations_are_allowed():
@@ -388,3 +451,107 @@ def test_cli_style_flag_resolves():
     assert cli._style_from_args(args) == prompts.STYLE_BIBLE
     args = parser.parse_args(["clip", "a scene", "--style", "no-figures-wuxia"])
     assert cli._style_from_args(args) == prompts.resolve_style("no-figures-wuxia")
+
+
+# --------------------------------------------------------------------------
+# 项目自带资产
+# --------------------------------------------------------------------------
+
+
+def test_project_rejects_duplicate_asset_ids():
+    from h3.assets import Asset
+
+    asset = Asset(id="A6", title="x", width=2048, height=2048, seed=1, prompt="p")
+    shot = project.ProjectShot(id="S01", title="a", core="a")
+    with pytest.raises(ValueError, match="资产 id 重复"):
+        project.Project(name="x", title="x", shots=(shot,),
+                        assets=(asset, asset))
+
+
+def test_project_asset_lookup():
+    """``Project.asset()`` 按 id 找资产定义。"""
+    cyber = project.load_project("cyberpunk-duel")
+    asset = cyber.asset("A6")
+    assert asset is not None
+    assert asset.id == "A6"
+    assert cyber.asset("A999") is None
+
+
+def test_project_assets_share_the_project_style(any_project):
+    """**定妆照和成片必须共用同一份底座**——不然调子会飘。
+
+    底座换了，定妆照和成片的调子就分家了：脸认准了，但第一镜的
+    光线、色温和画风跟定妆照不是一个世界，模型会把人物重掷一遍。
+    """
+    for asset in any_project.assets:
+        assert asset.style == any_project.style, (
+            f"{asset.id} 的底座和项目底座不一致："
+            f"{asset.style} vs {any_project.style}"
+        )
+
+
+def test_asset_prompt_contains_no_negation(any_project):
+    """资产图也是生成图——否定词照样反向激活。"""
+    offenders = []
+    for asset in any_project.assets:
+        found = NEGATION_PATTERN.findall(asset.prompt)
+        if found:
+            offenders.append(f"{asset.id}: {found}")
+    assert not offenders, "资产描述里出现否定词：\n  " + "\n  ".join(offenders)
+
+
+def test_asset_prompt_uses_its_own_style(any_project):
+    """资产的底座是**逐字**拼进去的。"""
+    for asset in any_project.assets:
+        text = runner.asset_prompt(asset)
+        expected = (prompts.STYLE_BIBLE if asset.style is None
+                    else prompts.resolve_style(asset.style))
+        assert expected in text
+
+
+def test_asset_prompt_has_no_unresolved_picture_slot(any_project):
+    """资产也走 ``{P1}`` 占位规则。"""
+    for asset in any_project.assets:
+        text = runner.asset_prompt(asset)
+        assert not re.findall(r"\{P\d\}", text), f"{asset.id} 有没替换的占位符"
+
+
+def test_run_assets_defaults_to_plan_assets():
+    """不传 ``assets`` 时还是《空山剑影》那张表——不能被改坏。"""
+    from h3 import plan
+
+    assert plan.ASSETS[0].id == "A1"
+    assert len(plan.ASSETS) == 5
+
+
+def test_cli_project_assets_parser():
+    from h3 import cli
+
+    parser = cli.build_parser()
+    args = parser.parse_args(
+        ["project", "assets", "cyberpunk-duel", "--only", "A6,A7"]
+    )
+    assert args.command == "project"
+    assert args.project_command == "assets"
+    assert args.name == "cyberpunk-duel"
+    assert args.only == "A6,A7"
+
+
+def test_cli_project_assets_without_assets_fails(capsys):
+    """没自带资产的项目要**说清楚**，而不是悄悄去生成 plan 的资产。"""
+    from h3 import cli
+
+    assert cli.main(["project", "assets", "dragon-inn"]) == 1
+    assert "没有自带资产" in capsys.readouterr().out
+
+
+def test_cli_project_assets_dry_run(capsys, monkeypatch):
+    from h3 import cli
+
+    # 不连 ComfyUI——dry-run 根本不提交。
+    monkeypatch.setattr(cli, "_client", lambda settings: object())
+    assert cli.main(["project", "assets", "cyberpunk-duel", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "A6" in out
+    assert "A7" in out
+    assert "cyberpunk-blade-runner" in out

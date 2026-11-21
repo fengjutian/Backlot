@@ -85,8 +85,14 @@ class BatchReport:
 
 
 def asset_prompt(asset: plan.Asset) -> str:
-    """资产图的最终提示词。"""
-    text = prompts.compose(asset.prompt, anamorphic=asset.anamorphic)
+    """资产图的最终提示词。
+
+    资产可以自带风格底座（换题材时定妆照要和成片同调子）。
+    ``asset.style`` 为 ``None`` 时用默认底座。
+    """
+    style = (prompts.STYLE_BIBLE if asset.style is None
+             else prompts.resolve_style(asset.style))
+    text = prompts.compose(asset.prompt, anamorphic=asset.anamorphic, style=style)
     return prompts.substitute_pictures(text, len(asset.refs))
 
 
@@ -205,12 +211,19 @@ def run_assets(
     seed_bump: int = 0,
     dry_run: bool = False,
     ref_max_side: int = 0,
+    assets: Sequence[plan.Asset] | None = None,
     log: Logger = _noop,
 ) -> BatchReport:
-    """生成 A1–A5 资产底图。"""
+    """生成资产底图。
+
+    :param assets: 要生成哪一批资产。``None`` = :data:`h3.plan.ASSETS`
+        （《空山剑影》的 A1–A5）。项目自带的定妆照走
+        ``h3 project assets <name>``，那里传的是项目自己的资产表。
+    """
     settings.ensure_dirs()
     report = BatchReport("资产底图")
-    items = _pick(plan.ASSETS, only, skip, lambda a: a.id)
+    items = _pick(plan.ASSETS if assets is None else assets,
+                  only, skip, lambda a: a.id)
 
     for asset in items:
         dest = settings.assets_dir / f"{asset.id}.png"

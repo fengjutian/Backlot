@@ -16,24 +16,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .assets import Asset
+
 # --------------------------------------------------------------------------
 # 数据结构
 # --------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Asset:
-    """一张「剧组资产底图」。出好之后被分镜当作参考图锁死角色与场景。"""
-
-    id: str
-    title: str
-    width: int
-    height: int
-    seed: int
-    prompt: str
-    refs: tuple[str, ...] = ()
-    anamorphic: bool = False
-    note: str = ""
 
 
 @dataclass(frozen=True)

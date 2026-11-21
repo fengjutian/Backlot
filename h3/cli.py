@@ -160,6 +160,17 @@ def _style_from_args(args: argparse.Namespace) -> str | None:
     return prompts_mod.resolve_style(raw)
 
 
+def _style_label(name: str | None) -> str:
+    """底座名字的展示文本。
+
+    ``None`` 在**资产**语境下是「用默认底座」（不是「不加底座」，
+    那是 ``"@none"``），所以这里单独说一句人话。
+    """
+    if name is None:
+        return "默认底座"
+    return prompts_mod.style_label(name)
+
+
 # --------------------------------------------------------------------------
 # 子命令
 # --------------------------------------------------------------------------
@@ -585,6 +596,13 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         _echo(f"  {index:<4}{shot.id:<6}{shot.title[:20]:<22}{timecode:<18}"
               f"{shot.frames:<5}{refs:<12}{note}")
 
+    if project.assets:
+        _echo("")
+        _echo(f"  项目自带资产（`h3 project assets {project.name}` 生成）")
+        for asset in project.assets:
+            _echo(f"    {asset.id:<6}{asset.title[:26]:<28}"
+                  f"{asset.width}x{asset.height:<8}{_style_label(asset.style)}")
+
     if args.prompts:
         _echo("")
         for index, (_, _, shot) in enumerate(project.timeline(), start=1):
@@ -598,6 +616,54 @@ def cmd_project_show(args: argparse.Namespace) -> int:
             if shot.music:
                 _echo(f"  配乐：{shot.music}")
     return 0
+
+
+def cmd_project_assets(args: argparse.Namespace) -> int:
+    """``h3 project assets <name>`` —— 生成项目自带的资产底图（定妆照）。
+
+    项目模式原本**没有**生成资产的入口：项目只能引用 ``work/assets/``
+    里已经存在的图。换题材时这就成了死结——赛博剑客线要 A6/A7 两张定妆照，
+    但它们不属于《空山剑影》的资产表，也不该挂到那张计划底下。
+
+    现在资产跟着项目走：定义写在项目模块的 ``Project(assets=(...))`` 里，
+    这个子命令负责把它们生成为 ``work/assets/<id>.png``。
+    """
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    if not project.assets:
+        _echo(f"项目「{project.title}」没有自带资产。")
+        _echo(f"  在 h3/projects/{project.name}.py 里给 Project(assets=(...)) "
+              "传资产定义。")
+        return 1
+
+    client = _client(settings)
+    log = _make_logger(args.verbose)
+    only = args.only.split(",") if args.only else None
+    skip = args.skip.split(",") if args.skip else None
+
+    _echo(f"=== {project.title} · 资产底图 ===")
+    for asset in project.assets:
+        _echo(f"  {asset.id:<6}{asset.title[:28]:<30}"
+              f"{asset.width}x{asset.height:<8}{_style_label(asset.style)}")
+
+    report = runner.run_assets(
+        client, settings,
+        assets=project.assets,
+        only=only, skip=skip,
+        resume=not args.force, seed_bump=args.seed_bump,
+        dry_run=args.dry_run, ref_max_side=settings.ref_max_side, log=log,
+    )
+
+    _echo("")
+    _echo(report.render())
+    return 0 if not report.failed else 1
 
 
 def cmd_project_run(args: argparse.Namespace) -> int:
@@ -1154,6 +1220,16 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("name", help="项目名（如 dragon-inn）")
     pp.add_argument("--prompts", action="store_true", help="连每镜的场景/运动/音效一起打出来")
     pp.set_defaults(func=cmd_project_show)
+
+    pp = project_sub.add_parser(
+        "assets", help="生成项目自带的资产底图（定妆照）")
+    pp.add_argument("name", help="项目名（如 cyberpunk-duel）")
+    pp.add_argument("--only", help="只跑指定 id，逗号分隔（如 A6,A7）")
+    pp.add_argument("--skip", help="跳过指定 id，逗号分隔")
+    pp.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
+    pp.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
+    pp.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
+    pp.set_defaults(func=cmd_project_assets)
 
     pp = project_sub.add_parser("run", help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
     pp.add_argument("name", help="项目名（如 dragon-inn）")
