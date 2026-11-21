@@ -341,7 +341,12 @@ class ComfyClient:
     ) -> dict[str, Any]:
         """轮询等待执行结束，返回该 prompt 的 history 条目。
 
-        :raises ComfyError: 超时，或执行过程中报错。
+        **必须识别 ``execution_interrupted``**：用户取消、ComfyUI 重启、
+        外部 ``/interrupt`` 都会留下这个事件，但不会带 ``execution_error``。
+        以前只认 error，被中断的 prompt 会让调用方空转到 ``timeout``（默认
+        一小时）——取消按钮看起来点了没反应，就是这个原因。
+
+        :raises ComfyError: 超时、执行报错或被中断。
         """
         deadline = time.time() + timeout
         started = time.time()
@@ -352,15 +357,22 @@ class ComfyClient:
                 status = entry.get("status", {})
                 if status.get("completed"):
                     return entry
-                messages = status.get("messages", [])
-                for message in messages:
-                    if isinstance(message, list) and len(message) == 2 and message[0] == "execution_error":
-                        detail = message[1]
+                for message in status.get("messages", []):
+                    if not (isinstance(message, list) and len(message) == 2):
+                        continue
+                    event, detail = message
+                    if event == "execution_error":
                         raise ComfyError(
                             "执行出错:\n"
                             f"  node: {detail.get('node_id')} type: {detail.get('node_type')}\n"
                             f"  exception: {detail.get('exception_type')}: {detail.get('exception_message')}"
                         )
+                    if event == "execution_interrupted":
+                        raise ComfyError("执行被中断（取消、ComfyUI 重启或外部 /interrupt）")
+                if status.get("status_str") == "error":
+                    raise ComfyError(
+                        f"ComfyUI 执行失败（status={status.get('status_str')}）"
+                    )
             if on_progress:
                 on_progress(time.time() - started)
             time.sleep(poll)

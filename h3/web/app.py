@@ -670,20 +670,28 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
     def health() -> dict[str, Any]:
         """ComfyUI 在不在、显存用了多少、队列有多长。
 
-        只打**一次** ``/system_stats``，而且用短超时：这个接口会碰 CUDA，
-        分配器卡死时它会挂住，而前端每 5 秒轮询一次——用默认的 120s 超时
-        会让挂住的请求越积越多。
+        **采样期间绝对不碰 ``/system_stats``**：那个接口会调
+        ``torch.cuda.mem_get_info``，在显存吃紧时（视频采样）每 5 秒戳一次
+        CUDA 可能把 ComfyUI 弄出 sticky error / 打断执行。
+        存活判断改用 ``/queue``（纯 Python）；只有队列空闲时才读一次显存。
         """
         client = ComfyClient(settings.server, timeout=HEALTH_TIMEOUT)
         online = False
         used = total = 0
         try:
-            stats = client.system_stats()
+            queue = client.queue()
         except ComfyError:
-            stats = None
-        if stats is not None:
+            queue = None
+        if queue is not None:
             online = True
-            used, total = client.vram_snapshot(stats)
+            busy = bool(queue.get("queue_running") or queue.get("queue_pending"))
+            if not busy:
+                try:
+                    stats = client.system_stats()
+                except ComfyError:
+                    stats = None
+                if stats is not None:
+                    used, total = client.vram_snapshot(stats)
         return {
             "comfy": online,
             "server": settings.server,

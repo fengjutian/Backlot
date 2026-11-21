@@ -51,6 +51,9 @@ class _OfflineComfy:
     def ping(self) -> bool:
         return False
 
+    def queue(self) -> dict:
+        raise ComfyError("offline")
+
     def system_stats(self) -> dict:
         raise ComfyError("offline")
 
@@ -61,6 +64,9 @@ class _OfflineComfy:
 class _OnlineComfy(_OfflineComfy):
     def ping(self) -> bool:
         return True
+
+    def queue(self) -> dict:
+        return {"queue_running": [], "queue_pending": []}
 
     def system_stats(self) -> dict:
         return {"devices": [{"vram_total": 8 * 10**9, "vram_free": 4 * 10**9}]}
@@ -749,3 +755,23 @@ def test_shutdown_cancels_pending_and_interrupts(settings: Settings, monkeypatch
     assert manager._jobs["j1"].status == "cancelled"
     assert manager._jobs["j2"].status == "done", "已完成的任务不该被改状态"
     assert calls == ["interrupt"]
+
+def test_health_does_not_touch_cuda_while_a_job_is_running(settings: Settings, monkeypatch):
+    """采样期间只读 /queue；/system_stats 会碰 CUDA，不能每 5 秒戳。"""
+    calls: list[int] = []
+
+    class _Busy(_OfflineComfy):
+        def queue(self) -> dict:
+            return {"queue_running": [["1", "pid"]], "queue_pending": []}
+
+        def system_stats(self) -> dict:
+            calls.append(1)
+            return {"devices": []}
+
+    monkeypatch.setattr(web_app, "ComfyClient", _Busy)
+    client = TestClient(web_app.create_app(settings))
+
+    payload = client.get("/api/health").json()
+
+    assert payload["comfy"] is True
+    assert calls == [], "队列忙时不许读 /system_stats"

@@ -101,3 +101,32 @@ def test_validation_can_be_disabled_for_troubleshooting(fake_client):
     graph["2"]["inputs"]["seedX"] = 1
     assert client.queue_prompt(graph, validate=False) == "p1"
     assert len(posts) == 1
+
+def test_wait_for_raises_when_prompt_is_interrupted(monkeypatch):
+    """被 /interrupt 打断时不能空转到超时——取消按钮依赖这条。"""
+    client = ComfyClient("http://example.invalid")
+
+    monkeypatch.setattr(
+        client, "history",
+        lambda pid: {pid: {"status": {
+            "completed": False,
+            "status_str": "error",
+            "messages": [["execution_interrupted", {"prompt_id": pid}]],
+        }}},
+    )
+
+    with pytest.raises(ComfyError, match="中断"):
+        client.wait_for("p1", poll=0, timeout=1)
+
+
+def test_wait_for_raises_on_error_status_without_messages(monkeypatch):
+    client = ComfyClient("http://example.invalid")
+    monkeypatch.setattr(
+        client, "history",
+        lambda pid: {pid: {"status": {
+            "completed": False, "status_str": "error", "messages": [],
+        }}},
+    )
+
+    with pytest.raises(ComfyError, match="执行失败"):
+        client.wait_for("p1", poll=0, timeout=1)
