@@ -22,7 +22,8 @@ param(
     [switch]$SkipVerify,
     [string]$Only = "",
     [int]$MaxRetries = 3,
-    [switch]$WhatIfOnly
+    [switch]$WhatIfOnly,
+    [switch]$IncludeOptional
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,32 @@ $Models = @(
         MsPath = "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
         HfRepo = "Comfy-Org/MiniMax-H3"
         HfPath = "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+    },
+    [PSCustomObject]@{
+        Id = 8; Key = "video_lora_turbo_v4"
+        Purpose = "larryvrh Turbo LoRA v4-600 (作者现役推荐; 带 adaln 时间条件更新; 需 MiniMaxH3TurboLoRA 节点)"
+        Subdir = "loras"
+        File = "minimax_h3_turbo_v4_step600_ema.safetensors"
+        Size = 779849816
+        Sha256 = "5f3a626cd72c93a8b9318d6760c510bc5092d2ab13aaba1f932c5bab07a416d3"
+        MsRepo = "larryvrh/MiniMax-H3-Turbo-Lora"
+        MsPath = "minimax_h3_turbo_v4_step600_ema.safetensors"
+        HfRepo = "larryvrh/MiniMax-H3-Turbo-Lora"
+        HfPath = "minimax_h3_turbo_v4_step600_ema.safetensors"
+        Optional = $true
+    },
+    [PSCustomObject]@{
+        Id = 9; Key = "video_lora_turbo_v1_850"
+        Purpose = "larryvrh Turbo LoRA v1-850 (旧线; 高步数+strength 1.0 会过锐; 需 MiniMaxH3TurboLoRA 节点)"
+        Subdir = "loras"
+        File = "minimax_h3_turbo_4step_ema_ckpt850.safetensors"
+        Size = 779849816
+        Sha256 = "5a6eeba171cf183020a4ad48774bb2968f29f8168afd6ec17a04987f3528b4ea"
+        MsRepo = "larryvrh/MiniMax-H3-Turbo-Lora"
+        MsPath = "minimax_h3_turbo_4step_ema_ckpt850.safetensors"
+        HfRepo = "larryvrh/MiniMax-H3-Turbo-Lora"
+        HfPath = "minimax_h3_turbo_4step_ema_ckpt850.safetensors"
+        Optional = $true
     },
     [PSCustomObject]@{
         Id = 6; Key = "video_vae"
@@ -199,6 +226,11 @@ $selected = $Models
 if ($Only) {
     $ids = $Only.Split(",") | ForEach-Object { [int]$_.Trim() }
     $selected = $Models | Where-Object { $ids -contains $_.Id }
+} elseif (-not $IncludeOptional) {
+    # Optional 的条目（目前是 larryvrh 那两套 Turbo LoRA）默认不拉：
+    # 它们是 Comfy-Org 官方 8 步 LoRA 的**替代品**，不是必需品，
+    # 默认全下会让首次部署凭空多 1.46 GiB。要拉就 -Only 8,9 或 -IncludeOptional。
+    $selected = $Models | Where-Object { $_.Optional -ne $true }
 }
 
 $failed = @()

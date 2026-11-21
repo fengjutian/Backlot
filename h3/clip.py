@@ -43,7 +43,8 @@ from pathlib import Path
 from typing import Sequence
 
 from . import assemble as assemble_mod
-from . import graphs, prompts
+from . import degrade as degrade_mod
+from . import graphs, history as history_mod, prompts
 from .client import ComfyClient, ComfyError
 from .config import Settings
 from .runner import make_ref, run_graph
@@ -251,6 +252,33 @@ class ClipResult:
     detail: str = ""
     prompts: ClipPrompts | None = field(default=None, repr=False)
     audio_gain_db: float = 0.0
+    #: 实际生效的帧数。自动降级减过帧时它**小于**调用方传的 ``frames``，
+    #: 所以成片时长要以它为准，不能回读参数。
+    frames: int = 0
+    #: 自动降级用掉的档位（按顺序）。空元组 = 一次都没降。
+    degraded: tuple[str, ...] = ()
+
+    @property
+    def duration(self) -> float:
+        """成片时长（秒）。降过帧时按实际帧数算。"""
+        fps = graphs.VIDEO_SAMPLER.get("fps", 24) or 24
+        return round((self.frames or 0) / fps, 3)
+
+
+def _upload_refs(
+    client: ComfyClient,
+    refs: Sequence[Path],
+    max_side: int,
+) -> list:
+    """把参考图按给定长边上限上传，返回建图用的 :class:`graphs.RefImage` 列表。
+
+    抽成函数是因为降级阶梯里**每一档都要重传一遍**（缩放值变了）。
+    ComfyUI 的 ``/upload/image`` 默认 ``overwrite=true``，同名文件覆盖，不会堆垃圾。
+    """
+    return [
+        make_ref(client, src, f"P{index}", max_side)
+        for index, src in enumerate(refs, start=1)
+    ]
 
 
 def run_clip(
@@ -275,6 +303,9 @@ def run_clip(
     skip_image: bool = False,
     dry_run: bool = False,
     normalize_lufs: float = 0.0,
+    ref_max_side: int | None = None,
+    allow_shorter: bool = False,
+    degrade: bool = True,
     log=lambda _s: None,
 ) -> ClipResult:
     """跑一个 clip：首帧图 → 图生视频。
@@ -285,6 +316,11 @@ def run_clip(
         H3 原生音效电平偏低（实测 -42 LUFS），默认**不开**——
         和 assemble 一样，擅自拉平会抹掉环境声本身的动态。
         想听清楚就显式传一个目标值。
+    :param ref_max_side: 参考图长边上限。``None`` = 用 ``settings.ref_max_side``。
+    :param allow_shorter: 允许用「减帧数」这一档降级。**默认不允许**——
+        减帧会改变成片时长，只有调用方自己掌管时长时（``h3 clip`` / ``h3 story``）
+        才该打开；项目模式的时轴是写死的，永远传 ``False``。
+    :param degrade: 关掉阶梯降级（测试和排障用）。关掉后显存不足直接失败。
     """
     if (frames - 5) % 17 != 0:
         raise ValueError(
@@ -296,17 +332,16 @@ def run_clip(
     clips_dir.mkdir(parents=True, exist_ok=True)
 
     seed = derive_seed(core) if seed is None else seed
+    base_ref_side = settings.ref_max_side if ref_max_side is None else int(ref_max_side)
 
-    # 参考图：上传 + 按需降采样
-    ref_images = []
-    for index, src in enumerate(refs, start=1):
-        if not src.exists():
+    # 参考图存在性检查放在**上传之前**：缺文件要早失败，不能等到降级第三档才发现。
+    for src in refs:
+        if not Path(src).exists():
             raise FileNotFoundError(f"参考图不存在: {src}")
-        ref_images.append(make_ref(client, src, f"P{index}", settings.ref_max_side))
 
     texts = compose_clip_prompts(
         core,
-        refs_count=len(ref_images),
+        refs_count=len(refs),
         motion=motion,
         video_prompt=video_prompt,
         soundscape=soundscape,
@@ -316,21 +351,60 @@ def run_clip(
     image_path = clips_dir / f"{name}.png"
     video_path = clips_dir / f"{name}.mp4"
 
+    #: 实际生效的参数——降级会改它们。成功时要按**实际值**记进历史，
+    #: 否则下次预测会拿降级后的耗时去套原始参数，越预测越乐观。
+    used_ref_side = base_ref_side
+    used_width, used_height = width, height
+    used_frames = frames
+    degraded: list[str] = []
+    vram_mib = 0
+
+    def _fail(detail: str, *, image: Path | None = None) -> ClipResult:
+        """统一的失败出口：把已用掉的降级档位一并带回去。"""
+        return ClipResult(
+            name=name,
+            image=image,
+            video=None,
+            seconds=time.time() - started,
+            ok=False,
+            detail=str(detail)[:300],
+            prompts=texts,
+            frames=used_frames,
+            degraded=tuple(degraded),
+        )
+
     # ---- 第一步：首帧图 ----
     if not skip_image:
-        image_graph = graphs.build_image_graph(
-            prompt=texts.image,
-            width=width,
-            height=height,
-            seed=seed,
-            filename_prefix=f"h3/clip/{name}",
-            refs=ref_images,
+        image_steps = (
+            degrade_mod.image_ladder(base_ref_side, has_refs=bool(refs))
+            if degrade
+            else (degrade_mod.Step(0, "原样"),)
         )
-        if dry_run:
-            print("--- 首帧图 API 图 ---")
-            print(graphs.graph_summary(image_graph))
-        else:
+        for position, step in enumerate(image_steps):
+            if position > 0:
+                degraded.append(step.label)
+                log(f"  显存不足 → 自动降级（{position}/{len(image_steps) - 1}）：{step.label}")
+            if step.ref_max_side is not None:
+                used_ref_side = step.ref_max_side
+            used_width, used_height = degrade_mod.scale_res(width, height, step.image_scale)
+
+            image_graph = graphs.build_image_graph(
+                prompt=texts.image,
+                width=used_width,
+                height=used_height,
+                seed=seed,
+                filename_prefix=f"h3/clip/{name}",
+                refs=_upload_refs(client, refs, used_ref_side),
+            )
+            if dry_run:
+                print("--- 首帧图 API 图 ---")
+                print(graphs.graph_summary(image_graph))
+                break
+
             log(f"  生成首帧图 {name}.png ...")
+            elapsed = 0.0
+            image_ok = False
+            detail = ""
             try:
                 result = run_graph(
                     client=client,
@@ -341,16 +415,35 @@ def run_clip(
                     log=log,
                     timeout=settings.timeout,
                 )
+                elapsed, image_ok, detail = result.seconds, result.ok, result.message
+                vram_mib = result.vram_peak_mib
             except ComfyError as exc:
-                return ClipResult(name, None, None, time.time() - started, False,
-                                  f"首帧图失败: {exc}"[:300], texts)
-            if not result.ok:
-                return ClipResult(name, None, None, time.time() - started, False,
-                                  result.message, texts)
-            log(f"  首帧图完成（{result.seconds:.1f}s）")
+                detail = f"首帧图失败: {exc}"
+
+            if image_ok:
+                history_mod.record(
+                    settings, history_mod.KIND_IMAGE, f"clip/{name}", elapsed,
+                    ok=True, width=used_width, height=used_height,
+                    refs=len(refs), vram_mib=vram_mib,
+                )
+                log(f"  首帧图完成（{elapsed:.1f}s）")
+                break
+            if position == len(image_steps) - 1 or not degrade_mod.is_oom(detail):
+                if degrade_mod.is_oom(detail) and len(image_steps) > 1:
+                    # 降到底还是不够：把走过的档位摊开，让人知道还能往哪儿退
+                    # （换更小的帧数、或换 --ref-max-side 起步）。
+                    log(f"  已降到底仍显存不足{degrade_mod.ladder_note(image_steps, kind='首帧图')}")
+                # 失败也记一条（ok=false）：用来看失败率，**不**参与耗时估计。
+                # 只记最终结果，中间那些降级重试不单独记——
+                # 否则历史会被同一镜的多次尝试灌水。
+                history_mod.record(
+                    settings, history_mod.KIND_IMAGE, f"clip/{name}", 0.0,
+                    ok=False, width=used_width, height=used_height,
+                    refs=len(refs), vram_mib=vram_mib,
+                )
+                return _fail(detail)
     elif not image_path.exists():
-        return ClipResult(name, None, None, time.time() - started, False,
-                          f"--skip-image 但 {image_path} 不存在", texts)
+        return _fail(f"--skip-image 但 {image_path} 不存在")
 
     # ---- 第二步：图生视频 ----
     if dry_run:
@@ -359,39 +452,87 @@ def run_clip(
         uploaded = f"{name}.png"
     else:
         uploaded = client.upload_image(image_path)
-    video_graph = graphs.build_video_graph(
-        prompt=texts.video,
-        width=CLIP_VIDEO_RES[0],
-        height=CLIP_VIDEO_RES[1],
-        length=frames,
-        noise_seed=seed + 1000,
-        first_frame=uploaded,
-        filename_prefix=f"h3/clip/{name}",
-        steps=steps,
-        lora_name=lora_name,
-        attention=attention,
-        sigma_shift=sigma_shift,
-    )
-    if dry_run:
-        print("--- 视频 API 图 ---")
-        print(graphs.graph_summary(video_graph))
-        return ClipResult(name, image_path if image_path.exists() else None, None,
-                          time.time() - started, True, "dry-run", texts)
 
-    log(f"  生成视频 {name}.mp4（{frames} 帧）...")
-    try:
-        result = run_graph(
-            client=client,
-            settings=settings,
-            job_id=f"clip/{name}/video",
-            graph=video_graph,
-            dest=video_path,
-            log=log,
-            timeout=settings.timeout,
+    video_steps = (
+        degrade_mod.video_ladder(frames, allow_shorter=allow_shorter)
+        if degrade
+        else (degrade_mod.Step(0, "原样"),)
+    )
+    result = None
+    for position, step in enumerate(video_steps):
+        if position > 0:
+            degraded.append(step.label)
+            log(f"  显存不足 → 自动降级（{position}/{len(video_steps) - 1}）：{step.label}")
+        used_frames = step.frames or frames
+        video_graph = graphs.build_video_graph(
+            prompt=texts.video,
+            width=CLIP_VIDEO_RES[0],
+            height=CLIP_VIDEO_RES[1],
+            length=used_frames,
+            noise_seed=seed + 1000,
+            first_frame=uploaded,
+            filename_prefix=f"h3/clip/{name}",
+            steps=steps,
+            lora_name=lora_name,
+            attention=attention,
+            sigma_shift=sigma_shift,
         )
-    except ComfyError as exc:
-        return ClipResult(name, image_path, None, time.time() - started, False,
-                          f"视频生成失败: {exc}"[:300], texts)
+        if dry_run:
+            print("--- 视频 API 图 ---")
+            print(graphs.graph_summary(video_graph))
+            return ClipResult(
+                name=name,
+                image=image_path if image_path.exists() else None,
+                video=None,
+                seconds=time.time() - started,
+                ok=True,
+                detail="dry-run",
+                prompts=texts,
+                frames=used_frames,
+            )
+
+        log(f"  生成视频 {name}.mp4（{used_frames} 帧）...")
+        try:
+            result = run_graph(
+                client=client,
+                settings=settings,
+                job_id=f"clip/{name}/video",
+                graph=video_graph,
+                dest=video_path,
+                log=log,
+                timeout=settings.timeout,
+            )
+        except ComfyError as exc:
+            detail = f"视频生成失败: {exc}"
+            # OOM 也可能在**提交**阶段就抛出来（ComfyUI 先分配显存再排队），
+            # 这种同样该走下一档，不能直接判死。
+            if position < len(video_steps) - 1 and degrade_mod.is_oom(detail):
+                continue
+            history_mod.record(
+                settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
+                ok=False, frames=used_frames,
+                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+            )
+            return _fail(detail, image=image_path)
+
+        if result.ok:
+            history_mod.record(
+                settings, history_mod.KIND_VIDEO, f"clip/{name}", result.seconds,
+                ok=True, frames=used_frames,
+                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                vram_mib=result.vram_peak_mib,
+            )
+            break
+        if position == len(video_steps) - 1 or not degrade_mod.is_oom(result.message):
+            history_mod.record(
+                settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
+                ok=False, frames=used_frames,
+                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+            )
+            return _fail(result.message, image=image_path)
+
+    if result is None or not result.ok:
+        return _fail("视频没有生成出来", image=image_path)
 
     # ---- 可选：音频响度归一化 ----
     gain = 0.0
@@ -401,16 +542,17 @@ def run_clip(
             if gain:
                 log(f"  音频归一化 +{gain:.1f} dB -> {normalize_lufs} LUFS")
         except assemble_mod.FfmpegError as exc:
-            return ClipResult(name, image_path, video_path, time.time() - started,
-                              False, f"音频归一化失败: {exc}"[:300], texts, gain)
+            return _fail(f"音频归一化失败: {exc}", image=image_path)
 
     return ClipResult(
-        name,
-        image_path,
-        video_path if result.ok else None,
-        time.time() - started,
-        result.ok,
-        result.message,
-        texts,
-        gain,
+        name=name,
+        image=image_path,
+        video=video_path if result.ok else None,
+        seconds=time.time() - started,
+        ok=result.ok,
+        detail=result.message,
+        prompts=texts,
+        audio_gain_db=gain,
+        frames=used_frames,
+        degraded=tuple(degraded),
     )

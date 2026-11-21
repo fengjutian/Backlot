@@ -56,6 +56,44 @@ VIDEO_LORA_8STEP = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
 #: 4 步版文件名带 768p，是按 768p 短边训的
 VIDEO_LORA_4STEP = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 
+#: larryvrh 的 Turbo LoRA（社区线）。和上面 Comfy-Org 那套**不是同一个文件**：
+#: Comfy-Org 的是 1.82 GiB 的 bf16 转换版、只覆盖 backbone（208 模块、0 个 adaln）；
+#: larryvrh 的是 0.73 GiB、259 模块、**含 51 个 adaln_proj**。
+#:
+#: 版本线：``_ckpt850`` 是 v1（旧），``_v4_step600_ema`` 是 v4（作者现役推荐）。
+#: v1 在「高步数 + strength 1.0」下会过锐/塑料感；v4 在静态小动作、微细节上明显更好。
+VIDEO_LORA_TURBO_V4 = "minimax_h3_turbo_v4_step600_ema.safetensors"
+VIDEO_LORA_TURBO_V1_850 = "minimax_h3_turbo_4step_ema_ckpt850.safetensors"
+
+#: 这些 LoRA **必须**用 ``MiniMaxH3TurboLoRA`` 节点挂，不能用普通
+#: ``LoraLoaderModelOnly``。
+#:
+#: 原因（2026-11 实测键结构）：基座 ``minimax_h3_fl2va_pruned_w6a8`` 是 **curve 模式**——
+#: ``adaln_t_table`` 是 ``[1025, 8]``、``adaln_proj.linear`` 是 ``[96768, 8]``、
+#: 且**没有 time_embedder**（被剪掉了）。而 larryvrh 这套 LoRA 的 adaln 更新活在
+#: **2688 维 silu(t_emb)** 空间（``lora_B [96768, 16]`` / ``lora_A [16, 2688]``）。
+#: 形状对不上，``LoraLoaderModelOnly`` 会**静默丢掉全部 51 个 adaln 补丁**
+#: （不报错，只在日志里 missing key），等于时间条件更新整个丢失。
+#: Turbo 节点用随包带的 ``h3_silu_temb_grid.safetensors`` 在运行时把它重新注入。
+TURBO_NODE_LORAS: frozenset[str] = frozenset({
+    VIDEO_LORA_TURBO_V4,
+    VIDEO_LORA_TURBO_V1_850,
+})
+
+
+def needs_turbo_node(lora_name: str | None) -> bool:
+    """这份 LoRA 是否必须走 ``MiniMaxH3TurboLoRA`` 节点。
+
+    认两样：登记在 :data:`TURBO_NODE_LORAS` 里的，或文件名前缀是
+    ``minimax_h3_turbo_``（larryvrh 那套的命名；Comfy-Org 那套叫
+    ``minimax_h3_fl2v_turbo_...``，不含这个前缀）。
+
+    判错的后果是**静默的质量损失**而不是报错，所以宁可判宽。
+    """
+    if not lora_name:
+        return False
+    return lora_name in TURBO_NODE_LORAS or "minimax_h3_turbo_" in lora_name
+
 VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
 AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
 
@@ -261,6 +299,8 @@ def build_video_graph(
     sigma_shift: bool = False,
     shift_video: float = VIDEO_SAMPLER["shift_video"],
     shift_audio: float = VIDEO_SAMPLER["shift_audio"],
+    turbo_lora: bool | None = None,
+    turbo_low_vram: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """构建 MiniMax H3 Video 的 API 图。
 
@@ -272,6 +312,12 @@ def build_video_graph(
     :param first_frame: 首帧图在 ``input/`` 下的文件名。
     :param last_frame: 尾帧文件名；单图转视频时留空。
     :param lora_name: Turbo LoRA 文件名。传 ``None`` 表示不挂 LoRA（基座跑 20 步）。
+    :param turbo_lora: 用 ``MiniMaxH3TurboLoRA`` 节点挂 LoRA 而不是
+        ``LoraLoaderModelOnly``。``None`` = 自动判断（见 :func:`needs_turbo_node`）——
+        larryvrh 那套 LoRA **必须**走 Turbo 节点，否则会静默丢掉全部 adaln 补丁。
+    :param turbo_low_vram: Turbo 节点的 ``low_vram`` 开关。``False``（默认）= 运行时
+        旁挂，最锐但峰值显存略高；``True`` = 把 LoRA merge 进权重，峰值显存最低，
+        但**在量化基座上会明显变软**（小更新被量化 round 掉）。8GB 卡 OOM 时才开。
     :param steps: 采样步数。要和 LoRA 配套：8 步 LoRA 配 8 步，4 步配 4 步。
     :param attention: 注意力后端。``None`` = 不插 ``ModelAttentionBackend`` 节点，
         用 ComfyUI 默认的 pytorch attention。
@@ -295,14 +341,28 @@ def build_video_graph(
     model_ref: list[Any] = ["1", 0]
     next_id = 2
     if lora_name:
-        nodes[str(next_id)] = {
-            "class_type": "LoraLoaderModelOnly",
-            "inputs": {
-                "model": model_ref,
-                "lora_name": lora_name,
-                "strength_model": lora_strength,
-            },
-        }
+        # larryvrh 那套 LoRA 带 adaln 更新，形状和 curve 模式的基座对不上，
+        # 必须走 Turbo 节点在运行时注入（见 needs_turbo_node 的注释）。
+        use_turbo = needs_turbo_node(lora_name) if turbo_lora is None else turbo_lora
+        if use_turbo:
+            nodes[str(next_id)] = {
+                "class_type": "MiniMaxH3TurboLoRA",
+                "inputs": {
+                    "model": model_ref,
+                    "lora_name": lora_name,
+                    "strength": lora_strength,
+                    "low_vram": turbo_low_vram,
+                },
+            }
+        else:
+            nodes[str(next_id)] = {
+                "class_type": "LoraLoaderModelOnly",
+                "inputs": {
+                    "model": model_ref,
+                    "lora_name": lora_name,
+                    "strength_model": lora_strength,
+                },
+            }
         model_ref = [str(next_id), 0]
         next_id += 1
     if sigma_shift:

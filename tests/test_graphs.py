@@ -135,6 +135,72 @@ def test_video_graph_without_attention_backend():
     assert all(n["class_type"] != "ModelAttentionBackend" for n in graph.values())
 
 
+# --------------------------------------------------------------------------
+# Turbo 节点挂载（larryvrh 那套 LoRA）
+# --------------------------------------------------------------------------
+
+
+def test_needs_turbo_node():
+    """larryvrh 那套必须走 Turbo 节点，Comfy-Org 那套不用。"""
+    assert graphs.needs_turbo_node(graphs.VIDEO_LORA_TURBO_V4)
+    assert graphs.needs_turbo_node(graphs.VIDEO_LORA_TURBO_V1_850)
+    assert not graphs.needs_turbo_node(graphs.VIDEO_LORA_8STEP)
+    assert not graphs.needs_turbo_node(graphs.VIDEO_LORA_4STEP)
+    assert not graphs.needs_turbo_node(None)
+
+
+def test_turbo_lora_uses_turbo_node():
+    """挂 larryvrh 的 LoRA 时用 MiniMaxH3TurboLoRA，而不是 LoraLoaderModelOnly。
+
+    原因：基座是 curve 模式，普通 LoraLoaderModelOnly 会静默丢掉全部 51 个
+    adaln 补丁（形状对不上）。
+    """
+    graph = _vgraph(lora_name=graphs.VIDEO_LORA_TURBO_V4)
+    assert graph["2"]["class_type"] == "MiniMaxH3TurboLoRA"
+    assert graph["2"]["inputs"]["lora_name"] == graphs.VIDEO_LORA_TURBO_V4
+    assert graph["2"]["inputs"]["strength"] == 1.0
+    assert graph["2"]["inputs"]["low_vram"] is False
+    assert graph["2"]["inputs"]["model"] == ["1", 0]
+    # 下游仍然接在节点 2 上（模型链没断）
+    assert graph["3"]["class_type"] == "ModelAttentionBackend"
+    assert graph["3"]["inputs"]["model"] == ["2", 0]
+    assert all(n["class_type"] != "LoraLoaderModelOnly" for n in graph.values())
+
+
+def test_turbo_lora_low_vram_passthrough():
+    """low_vram 是 Turbo 节点的参数，要原样传下去。"""
+    graph = _vgraph(lora_name=graphs.VIDEO_LORA_TURBO_V1_850, turbo_low_vram=True)
+    assert graph["2"]["class_type"] == "MiniMaxH3TurboLoRA"
+    assert graph["2"]["inputs"]["low_vram"] is True
+    assert graph["2"]["inputs"]["lora_name"] == graphs.VIDEO_LORA_TURBO_V1_850
+
+
+def test_turbo_lora_strength_passthrough():
+    graph = _vgraph(lora_name=graphs.VIDEO_LORA_TURBO_V4, lora_strength=0.9)
+    assert graph["2"]["inputs"]["strength"] == 0.9
+
+
+def test_turbo_lora_explicit_override():
+    """显式 turbo_lora=False 时强制走普通节点（用于对照实验）。"""
+    graph = _vgraph(lora_name=graphs.VIDEO_LORA_TURBO_V4, turbo_lora=False)
+    assert graph["2"]["class_type"] == "LoraLoaderModelOnly"
+    assert graph["2"]["inputs"]["strength_model"] == 1.0
+
+
+def test_stock_lora_still_uses_plain_loader():
+    """向后兼容：Comfy-Org 那套 LoRA 的行为不能变。"""
+    graph = _vgraph(lora_name=graphs.VIDEO_LORA_8STEP)
+    assert graph["2"]["class_type"] == "LoraLoaderModelOnly"
+    assert graph["2"]["inputs"]["lora_name"] == graphs.VIDEO_LORA_8STEP
+    assert graph["2"]["inputs"]["strength_model"] == 1.0
+
+
+def test_turbo_lora_without_lora_name_is_noop():
+    """不挂 LoRA 时不该冒出 Turbo 节点。"""
+    graph = _vgraph(lora_name=None)
+    assert all(n["class_type"] != "MiniMaxH3TurboLoRA" for n in graph.values())
+
+
 def test_video_graph_with_sigma_shift():
     """社区权重路线要显式接 MiniMaxH3SigmaShift。"""
     graph = _vgraph(sigma_shift=True)

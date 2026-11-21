@@ -508,6 +508,7 @@ def run_story(
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
     sigma_shift: bool = False,
+    allow_shorter: bool = False,
     log=lambda _s: None,
     on_scene=None,
 ) -> StoryResult:
@@ -522,6 +523,9 @@ def run_story(
         归一化只作用于**拼接后的成片**，不逐镜做——逐镜拉平会把镜与镜之间
         原本的强弱对比（风声 vs 刀鸣）抹掉。
     :param dry_run: 只打印每镜的 API 图，不提交、不拼接。
+    :param allow_shorter: 允许显存不足时用「减帧数」这一档降级。默认**不允许**——
+        打开之后成片可能比 ``场景数 × frames`` 短，实际帧数以每镜的
+        :attr:`h3.clip.ClipResult.frames` 为准。
     :param style: 风格底座。``None`` = 不加底座；默认是 :data:`h3.prompts.STYLE_BIBLE`。
         换题材时用 :func:`h3.prompts.resolve_style` 读 ``styles/<name>.txt``。
     :param on_scene: 进度回调 ``(index, status, SceneResult)``。
@@ -562,6 +566,7 @@ def run_story(
                 sigma_shift=sigma_shift,
                 skip_image=skip_image,
                 dry_run=dry_run,
+                allow_shorter=allow_shorter,
                 # 逐镜**不**归一化——留到成片那一步统一做，
                 # 否则镜与镜之间的强弱对比会被拉平。
                 normalize_lufs=0.0,

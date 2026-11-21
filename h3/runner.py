@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from . import graphs, plan, prompts
+from . import advice as advice_mod
+from . import graphs, history as history_mod, plan, prompts
 from .client import ComfyClient, ComfyError, image_size
 from .config import Settings
 
@@ -70,6 +71,11 @@ class BatchReport:
             f"--- {done}/{len(self.results)} 成功，总耗时 {self.total_seconds:.1f}s"
             + (f"，失败 {len(self.failed)} 个" if self.failed else "")
         )
+        # 失败不该只是一行 FAIL：把「原因 + 下一步」直接印在报告里，
+        # 别让人再去翻 30 KB 的排错手册。同类失败只讲一次。
+        block = advice_mod.summarize([r.message for r in self.failed])
+        if block:
+            lines.append(block)
         return "\n".join(lines)
 
 
@@ -252,6 +258,11 @@ def run_assets(
             )
         except ComfyError as exc:
             result = JobResult(asset.id, False, 0.0, None, str(exc)[:300])
+        history_mod.record(
+            settings, history_mod.KIND_IMAGE, asset.id, result.seconds,
+            ok=result.ok, width=asset.width, height=asset.height,
+            refs=len(asset.refs), vram_mib=result.vram_peak_mib,
+        )
         report.results.append(result)
         log("  " + result.summary())
 
@@ -326,6 +337,11 @@ def run_shots(
             )
         except ComfyError as exc:
             result = JobResult(shot.id, False, 0.0, None, str(exc)[:300])
+        history_mod.record(
+            settings, history_mod.KIND_IMAGE, shot.id, result.seconds,
+            ok=result.ok, width=shot.width, height=shot.height,
+            refs=len(shot.refs), vram_mib=result.vram_peak_mib,
+        )
         report.results.append(result)
         log("  " + result.summary())
 
@@ -411,6 +427,12 @@ def run_videos(
             )
         except ComfyError as exc:
             result = JobResult(shot.id, False, 0.0, None, str(exc)[:300])
+        history_mod.record(
+            settings, history_mod.KIND_VIDEO, shot.id, result.seconds,
+            ok=result.ok, frames=shot.frames,
+            width=plan.VIDEO_RES[0], height=plan.VIDEO_RES[1], refs=1,
+            vram_mib=result.vram_peak_mib,
+        )
         report.results.append(result)
         log("  " + result.summary())
 

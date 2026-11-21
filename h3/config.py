@@ -185,6 +185,36 @@ MODELS_OFFICIAL_VIDEO: tuple[ModelFile, ...] = (
         ms_path="loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
     ),
     ModelFile(
+        key="video_lora_turbo_v4",
+        filename="minimax_h3_turbo_v4_step600_ema.safetensors",
+        subdir="loras",
+        size_bytes=779849816,
+        sha256="5f3a626cd72c93a8b9318d6760c510bc5092d2ab13aaba1f932c5bab07a416d3",
+        purpose="larryvrh Turbo LoRA v4-600（作者现役推荐）：带 adaln 时间条件更新，"
+               "静态/小动作与微细节（脸、手、纹理）明显更好，6~8 步都稳。"
+               "**必须用 MiniMaxH3TurboLoRA 节点挂** —— 普通 LoraLoaderModelOnly 会静默"
+               "丢掉 51 个 adaln 补丁（基座是 curve 模式，形状对不上）",
+        hf_repo="larryvrh/MiniMax-H3-Turbo-Lora",
+        hf_path="minimax_h3_turbo_v4_step600_ema.safetensors",
+        ms_repo="larryvrh/MiniMax-H3-Turbo-Lora",
+        ms_path="minimax_h3_turbo_v4_step600_ema.safetensors",
+        required=False,
+    ),
+    ModelFile(
+        key="video_lora_turbo_v1_850",
+        filename="minimax_h3_turbo_4step_ema_ckpt850.safetensors",
+        subdir="loras",
+        size_bytes=779849816,
+        sha256="5a6eeba171cf183020a4ad48774bb2968f29f8168afd6ec17a04987f3528b4ea",
+        purpose="larryvrh Turbo LoRA v1-850（旧线）：高步数 + strength 1.0 会过锐/塑料感，"
+               "只建议「4 步 + 大幅快速运动」时用。同样必须用 MiniMaxH3TurboLoRA 节点挂",
+        hf_repo="larryvrh/MiniMax-H3-Turbo-Lora",
+        hf_path="minimax_h3_turbo_4step_ema_ckpt850.safetensors",
+        ms_repo="larryvrh/MiniMax-H3-Turbo-Lora",
+        ms_path="minimax_h3_turbo_4step_ema_ckpt850.safetensors",
+        required=False,
+    ),
+    ModelFile(
         key="video_unet_community_w4a8",
         filename="minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors",
         subdir="diffusion_models",

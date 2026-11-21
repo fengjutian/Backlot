@@ -2,6 +2,7 @@
 
     python -m h3 doctor              # 环境体检
     python -m h3 plan                # 查看制片计划（资产 / 分镜 / 时轴）
+    python -m h3 predict             # 开跑前预估耗时（不连 ComfyUI）
     python -m h3 models --verify     # 检查本地模型文件
     python -m h3 gen assets          # 出 5 张资产底图
     python -m h3 gen shots           # 出 10 张分镜图
@@ -23,11 +24,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import advice as advice_mod
 from . import assemble as assemble_mod
 from . import clip as clip_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
-from . import graphs, plan, prompts as prompts_mod, runner
+from . import graphs, history as history_mod, plan, prompts as prompts_mod, runner
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
@@ -83,6 +85,46 @@ def _client(settings: Settings) -> ComfyClient:
             "--use-split-cross-attention --reserve-vram 1.5"
         )
     return client
+
+
+def _print_advice(subject: object) -> None:
+    """打印「原因 + 下一步」，没有命中规则就什么都不做。"""
+    block = advice_mod.explain(subject)
+    if block:
+        _echo("")
+        _echo(block)
+
+
+def _print_eta(forecast: "history_mod.Forecast | None") -> None:
+    """开跑前那一行预估。没有任务就不打印。"""
+    if forecast is None or not forecast.rows:
+        return
+    line = forecast.eta()
+    if line:
+        _echo(line)
+
+
+def _print_degraded(result: "clip_mod.ClipResult") -> None:
+    """把自动降级如实报出来——降级改了参数，用户必须知道。"""
+    if not result.degraded:
+        return
+    _echo("")
+    _echo(f"注意：显存不足，已自动降级 {len(result.degraded)} 档：")
+    for step in result.degraded:
+        _echo(f"  · {step}")
+    if result.frames:
+        _echo(f"  实际帧数 {result.frames}（{result.duration:.2f}s），不是命令里给的帧数")
+
+
+#: ``h3 gen <stage>`` 的阶段名 → 预测表里的阶段名。
+_STAGE_TITLES = {"assets": "资产底图", "shots": "分镜图", "video": "分镜视频"}
+
+
+def _forecast_for_stage(settings: Settings, stage: str) -> history_mod.Forecast:
+    """只预测当前要跑的这一个阶段——别拿另外两个阶段的耗时吓人。"""
+    forecast = history_mod.forecast_film(settings)
+    title = _STAGE_TITLES.get(stage, stage)
+    return history_mod.Forecast(rows=[r for r in forecast.rows if r.stage == title])
 
 
 #: Turbo LoRA 的档位。步数必须跟 LoRA 配套。
@@ -230,6 +272,9 @@ def cmd_gen(args: argparse.Namespace) -> int:
     only = args.only.split(",") if args.only else None
     skip = args.skip.split(",") if args.skip else None
 
+    if not args.dry_run:
+        _print_eta(_forecast_for_stage(settings, args.stage))
+
     if args.stage == "assets":
         report = runner.run_assets(
             client, settings, only=only, skip=skip,
@@ -290,6 +335,17 @@ def cmd_clip(args: argparse.Namespace) -> int:
         _echo(f"风格底座: {args.style}")
     _echo("")
 
+    if not args.dry_run:
+        _print_eta(history_mod.forecast_clip(
+            settings,
+            frames=args.frames,
+            refs=len(refs),
+            width=args.width,
+            height=args.height,
+            skip_image=args.skip_image,
+        ))
+        _echo("")
+
     try:
         result = clip_mod.run_clip(
             client, settings,
@@ -312,10 +368,12 @@ def cmd_clip(args: argparse.Namespace) -> int:
             skip_image=args.skip_image,
             dry_run=args.dry_run,
             normalize_lufs=args.normalize_lufs,
+            allow_shorter=args.allow_shorter,
             log=log,
         )
     except (clip_mod.ComfyError, ValueError, FileNotFoundError) as exc:
         _echo(f"失败: {exc}")
+        _print_advice(exc)
         return 1
 
     if result.prompts is not None and args.verbose:
@@ -327,6 +385,8 @@ def cmd_clip(args: argparse.Namespace) -> int:
 
     if not result.ok:
         _echo(f"失败: {result.detail}")
+        _print_degraded(result)
+        _print_advice(result.detail)
         return 1
 
     _echo("")
@@ -336,6 +396,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
     if result.video:
         _echo(f"  视频   {result.video}")
     _echo(f"  用时 {result.seconds:.1f}s  {result.detail}")
+    _print_degraded(result)
     return 0
 
 
@@ -406,11 +467,23 @@ def cmd_story(args: argparse.Namespace) -> int:
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
+            allow_shorter=args.allow_shorter,
             log=log,
         )
         _echo("")
         _echo(f"dry-run：{len(result.scenes)} 个场景，未提交、未拼接")
         return 0
+
+    _print_eta(history_mod.forecast_story(
+        settings,
+        scenes=len(scenes),
+        frames=args.frames,
+        refs=len(refs),
+        width=args.width,
+        height=args.height,
+        skip_image=args.skip_image,
+    ))
+    _echo("")
 
     client = _client(settings)
     try:
@@ -432,10 +505,12 @@ def cmd_story(args: argparse.Namespace) -> int:
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
+            allow_shorter=args.allow_shorter,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
         _echo(f"失败: {exc}")
+        _print_advice(exc)
         return 1
 
     _echo("")
@@ -444,6 +519,7 @@ def cmd_story(args: argparse.Namespace) -> int:
         for scene in result.scenes:
             if not scene.ok:
                 _echo(f"  场景 {scene.scene.index} 失败: {scene.detail}")
+        _echo(advice_mod.summarize([s.detail for s in result.scenes if not s.ok]))
         return 1
 
     _echo(f"完成: {name}（{len(result.scenes)} 个场景）")
@@ -538,6 +614,17 @@ def cmd_project_run(args: argparse.Namespace) -> int:
     log = _make_logger(args.verbose)
     client = _client(settings)
 
+    if not args.dry_run:
+        forecast = history_mod.forecast_project(settings, project)
+        if args.start > 1 or args.limit:
+            keep = [
+                row for row in forecast.rows
+                if _shot_in_window(row.label, project, args.start, args.limit)
+            ]
+            forecast = history_mod.Forecast(rows=keep)
+        _print_eta(forecast)
+        _echo("")
+
     try:
         result = project_runner_mod.run_project(
             client, settings, project,
@@ -551,6 +638,7 @@ def cmd_project_run(args: argparse.Namespace) -> int:
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
         _echo(f"失败: {exc}")
+        _print_advice(exc)
         return 1
 
     _echo("")
@@ -561,7 +649,115 @@ def cmd_project_run(args: argparse.Namespace) -> int:
     if result.video:
         _echo(f"  成片   {result.video}")
     _echo(f"  用时 {result.seconds:.1f}s")
+    if result.failed:
+        _echo(advice_mod.summarize([s.message for s in result.failed]))
     return 0 if result.ok or args.dry_run else 1
+
+
+def _shot_in_window(label: str, project, start: int, limit: int) -> bool:
+    """这一镜是否落在 ``--from`` / ``--limit`` 的窗口里。"""
+    for index, shot in enumerate(project.shots, start=1):
+        if shot.id == label:
+            if index < start:
+                return False
+            return not limit or index < start + limit
+    return True
+
+
+def cmd_predict(args: argparse.Namespace) -> int:
+    """``h3 predict`` —— 开跑前预估耗时。
+
+    **刻意不连 ComfyUI**：唯一的目的就是在按下去之前给一个数，
+    连服务反而是多余的前置条件（可以在没有显卡的机器上算）。
+    """
+    settings = _settings_from_args(args)
+    history_arg = Path(args.history) if args.history else None
+    entries = history_mod.load(settings, history_arg)
+    refs = list(args.ref or [])
+
+    if args.project:
+        try:
+            project = project_mod.load_project(args.project)
+        except (FileNotFoundError, ValueError) as exc:
+            _echo(f"失败: {exc}")
+            return 1
+        forecast = history_mod.forecast_project(settings, project, entries)
+        title = f"《{project.title}》预计耗时"
+    elif args.story:
+        limit = storyboard_mod.effective_limit(args.limit)
+        try:
+            scenes, note = storyboard_mod.split_scenes(args.story, limit=limit)
+        except ValueError as exc:
+            _echo(f"失败: {exc}")
+            return 1
+        if note:
+            _echo(f"提示: {note}")
+        forecast = history_mod.forecast_story(
+            settings,
+            scenes=len(scenes),
+            frames=args.frames,
+            refs=len(refs),
+            width=args.width,
+            height=args.height,
+            skip_image=args.skip_image,
+            entries=entries,
+        )
+        title = f"《{storyboard_mod.story_slug(args.story)}》预计耗时"
+    elif args.clip:
+        forecast = history_mod.forecast_clip(
+            settings,
+            frames=args.frames,
+            refs=len(refs),
+            width=args.width,
+            height=args.height,
+            skip_image=args.skip_image,
+            entries=entries,
+        )
+        title = "单条 clip 预计耗时"
+    else:
+        forecast = history_mod.forecast_film(settings, entries)
+        title = "成片流水线预计耗时"
+
+    if args.json:
+        _echo(json.dumps(_forecast_json(forecast, title), ensure_ascii=False, indent=2))
+        return 0
+
+    _echo(forecast.render(title=title, detail=args.detail))
+    return 0
+
+
+def _forecast_json(forecast: history_mod.Forecast, title: str) -> dict:
+    """预测结果的机器可读形态（给脚本用）。"""
+    stages = [
+        {
+            "stage": stage,
+            "tasks": len(rows),
+            "seconds": round(sum(row.seconds for row in rows), 1),
+            "source": rows[0].source if rows else "",
+        }
+        for stage, rows in forecast.stages()
+    ]
+    slowest = forecast.slowest
+    return {
+        "title": title,
+        "total_seconds": round(forecast.total_seconds, 1),
+        "total_human": history_mod.humanize(forecast.total_seconds),
+        "stages": stages,
+        "rows": [
+            {
+                "stage": row.stage,
+                "label": row.label,
+                "seconds": round(row.seconds, 1),
+                "source": row.source,
+                "note": row.note,
+            }
+            for row in forecast.rows
+        ],
+        "slowest": (
+            None if slowest is None else
+            {"label": slowest.label, "seconds": round(slowest.seconds, 1)}
+        ),
+    }
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -884,6 +1080,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--normalize-lufs", type=float, default=0.0,
                    help="音频目标响度（LUFS）。H3 原生音效电平偏低（实测 -42 LUFS），"
                         "默认 0=不处理；想听清楚就传 -20 之类")
+    p.add_argument("--allow-shorter", action="store_true",
+                   help="显存不足时允许用「减帧数」这一档自动降级（会缩短成片，默认不允许）")
     p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
     p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
                    help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
@@ -920,6 +1118,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--normalize-lufs", type=float, default=storyboard_mod.DEFAULT_STORY_LUFS,
                    help=f"成片目标响度（LUFS）。默认 {storyboard_mod.DEFAULT_STORY_LUFS}"
                         "（和 h3 assemble 的成片一致）；0 = 不处理")
+    p.add_argument("--allow-shorter", action="store_true",
+                   help="显存不足时允许逐镜用「减帧数」这一档自动降级"
+                        "（成片可能变短，默认不允许）")
     p.add_argument("--dry-run", action="store_true",
                    help="只拆分并打印每镜的 API 图，不提交、不拼接")
     p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
@@ -958,6 +1159,29 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--no-assemble", action="store_true", help="只出片段，不拼成片")
     pp.add_argument("--dry-run", action="store_true", help="只打印每镜的提示词，不提交")
     pp.set_defaults(func=cmd_project_run)
+
+    p = sub.add_parser(
+        "predict", parents=[common],
+        help="开跑前预估耗时（读 work/history.jsonl + docs/05 基线，不连 ComfyUI）",
+    )
+    predict_target = p.add_mutually_exclusive_group()
+    predict_target.add_argument("--project", help="预测某个项目（h3/projects/<name>.py）")
+    predict_target.add_argument("--story", help="预测一段故事：先按规则拆分，再算 N 镜的耗时")
+    predict_target.add_argument("--clip", action="store_true", help="预测单条 clip")
+    p.add_argument("--limit", type=int, default=0, help="--story 的场景数上限（0=自动）")
+    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
+                   help=f"--clip / --story 的每镜帧数（默认 {clip_mod.CLIP_FRAMES}）")
+    p.add_argument("--ref", action="append", help="参考图路径，可重复（只用来数张数）")
+    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
+                   help="首帧图宽度")
+    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
+                   help="首帧图高度")
+    p.add_argument("--skip-image", action="store_true",
+                   help="--clip / --story 时跳过首帧图，只算视频")
+    p.add_argument("--history", help="历史文件路径（默认 <work>/history.jsonl）")
+    p.add_argument("--detail", action="store_true", help="逐个任务列出来，不只给阶段合计")
+    p.add_argument("--json", action="store_true", help="输出 JSON（给脚本用）")
+    p.set_defaults(func=cmd_predict)
 
     p = sub.add_parser(
         "web", parents=[common],
@@ -1009,6 +1233,10 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except ComfyError as exc:
         _echo(f"ComfyUI 错误: {exc}")
+        block = advice_mod.explain(exc)
+        if block:
+            _echo("")
+            _echo(block)
         return 1
 
 

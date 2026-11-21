@@ -282,12 +282,20 @@ def comfy_restart(
     args = tuple(raw.split()) if raw else DEFAULT_COMFY_ARGS
 
     log(f"    启动 ComfyUI：{' '.join(args)}")
+    env = dict(os.environ)
+    # **别**开 expandable_segments。
+    # 开着的话 CUDA 分配器申请不到大块时会「trim 池子再试」，
+    # 于是永远卡在重试循环里（HTTP 线程被拖住、/queue 不响应），
+    # 比干脆报错更糟：干脆报错时 ComfyUI 会自己
+    # 「Got an OOM, unloading all loaded models」，重试一次就成了。
+    env.pop("PYTORCH_CUDA_ALLOC_CONF", None)
     try:
         subprocess.Popen(
             [str(exe), *args],
             cwd=str(root),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception as exc:  # noqa: BLE001
@@ -592,6 +600,10 @@ def run_project(
                     style=style,
                     width=shot.width,
                     height=shot.height,
+                    # 项目模式**永远**不许减帧：时轴是写死的（docs/03 的卡秒剧本），
+                    # 悄悄缩短一镜会让整条片子的卡点全错。
+                    # 显存不足时只能压参考图/降首帧图分辨率，最后仍然失败就如实报错。
+                    allow_shorter=False,
                     log=log,
                 )
             except Exception as exc:  # noqa: BLE001
