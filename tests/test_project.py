@@ -750,3 +750,140 @@ def test_qa_dependency_error_does_not_block_the_film(run_env, monkeypatch):
     assert result.qa is None
     assert "numpy" in result.qa_error
     assert any("QA 跳过" in line for line in env["logs"])
+
+
+# --------------------------------------------------------------------------
+# 续跑 / 返工：--only / --skip / --force + 输入指纹
+# --------------------------------------------------------------------------
+
+
+def _counting_run_clip(monkeypatch):
+    """把 fixture 里的假 run_clip 再包一层，数它被调了几次。"""
+    calls: list[str] = []
+    original = project_runner.clip_mod.run_clip
+
+    def wrapper(client, settings, *, core, name, frames, **kwargs):
+        calls.append(name)
+        return original(client, settings, core=core, name=name,
+                        frames=frames, **kwargs)
+
+    monkeypatch.setattr(project_runner.clip_mod, "run_clip", wrapper)
+    return calls
+
+
+def test_only_filters_the_shot_list(run_env):
+    env = run_env
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        only=["S02"], log=env["logs"].append,
+    )
+
+    assert [s.id for s in result.shots] == ["S02"]
+    assert env["concat_calls"] == [], "只跑一镜不许拼成片"
+
+
+def test_skip_filters_the_shot_list(run_env):
+    env = run_env
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        skip=["S02"], log=env["logs"].append,
+    )
+
+    assert [s.id for s in result.shots] == ["S01", "S03"]
+    assert env["concat_calls"] == []
+
+
+def test_second_run_skips_unchanged_shots(run_env, monkeypatch):
+    env = run_env
+    calls = _counting_run_clip(monkeypatch)
+
+    project_runner.run_project(
+        None, env["settings"], _three_shot_project(), log=env["logs"].append,
+    )
+    assert len(calls) == 3
+
+    again = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), log=env["logs"].append,
+    )
+    assert len(calls) == 3, "参数没变不该重跑"
+    assert all("参数一致" in s.message for s in again.shots)
+
+
+def test_changed_prompt_reruns_only_that_shot(run_env, monkeypatch):
+    env = run_env
+    calls = _counting_run_clip(monkeypatch)
+    project_runner.run_project(
+        None, env["settings"], _three_shot_project(), log=env["logs"].append,
+    )
+
+    original = _three_shot_project()
+    changed_shots = (
+        original.shots[0],
+        project.ProjectShot(id="S02", title="镜 2", core="a different scene", frames=39),
+        original.shots[2],
+    )
+    changed = project.Project(name="fake", title="Fake", shots=changed_shots)
+
+    project_runner.run_project(
+        None, env["settings"], changed, log=env["logs"].append,
+    )
+
+    assert calls == ["fake-S01", "fake-S02", "fake-S03", "fake-S02"]
+
+
+def test_force_reruns_even_when_fingerprint_matches(run_env, monkeypatch):
+    env = run_env
+    calls = _counting_run_clip(monkeypatch)
+    project_runner.run_project(
+        None, env["settings"], _three_shot_project(), only=["S01"],
+        log=env["logs"].append,
+    )
+    assert calls == ["fake-S01"]
+
+    project_runner.run_project(
+        None, env["settings"], _three_shot_project(), only=["S01"], force=True,
+        log=env["logs"].append,
+    )
+    assert calls == ["fake-S01", "fake-S01"]
+
+
+def test_old_artifact_without_fingerprint_is_skipped_with_a_hint(run_env):
+    env = run_env
+    clips = env["settings"].clips_dir
+    clips.mkdir(parents=True, exist_ok=True)
+    (clips / "fake-S01.mp4").write_bytes(b"x" * 2048)
+
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), only=["S01"],
+        log=env["logs"].append,
+    )
+
+    assert result.shots[0].ok
+    assert "没有指纹" in result.shots[0].message
+    assert any("没有指纹" in line for line in env["logs"])
+
+
+def test_start_out_of_range_raises(run_env):
+    with pytest.raises(ValueError, match="超出镜头数"):
+        project_runner.run_project(
+            None, run_env["settings"], _three_shot_project(), start=9,
+            log=run_env["logs"].append,
+        )
+
+
+def test_dry_run_needs_no_comfy_and_skips_manifest(run_env, monkeypatch):
+    """dry-run 只拼提示词：不调用 clear_queue、不跑 run_clip。"""
+    env = run_env
+    called: list[str] = []
+    monkeypatch.setattr(project_runner, "clear_queue",
+                        lambda *a, **k: called.append("clear") or 0)
+
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), dry_run=True,
+        log=env["logs"].append,
+    )
+
+    assert result.ok
+    assert called == []
+    assert any("首帧图提示词" in line for line in env["logs"])
+

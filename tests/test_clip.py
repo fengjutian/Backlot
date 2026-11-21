@@ -286,7 +286,8 @@ class _FakeClient:
     def collect_outputs(self, entry: dict, staging: Path) -> list[Path]:
         staging.mkdir(parents=True, exist_ok=True)
         out = staging / "fake_output.bin"
-        out.write_bytes(b"\0" * 16)
+        # 要比 run_clip 的「已存在」阈值（1000 字节）大，才能测续跑跳过。
+        out.write_bytes(b"\0" * 2048)
         return [out]
 
     def vram_snapshot(self) -> tuple[int, int]:
@@ -365,6 +366,64 @@ def test_run_clip_reports_missing_reference_image(tmp_path):
             _FakeClient(), settings, core="a swordswoman",
             refs=[tmp_path / "missing.png"],
         )
+
+
+# --------------------------------------------------------------------------
+# 断点续跑：skip_existing 只在输入指纹一致时生效
+# --------------------------------------------------------------------------
+
+
+def test_skip_existing_reuses_a_matching_output(tmp_path):
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    first = clip.run_clip(
+        _FakeClient(), settings, core="a lone swordswoman",
+        name="reuse", skip_existing=True,
+    )
+    assert first.ok and len(first.degraded) == 0
+
+    second_client = _FakeClient()
+    second = clip.run_clip(
+        second_client, settings, core="a lone swordswoman",
+        name="reuse", skip_existing=True,
+    )
+
+    assert second.ok
+    assert second_client.queued == [], "参数一致时不该重烧 GPU"
+    assert "参数一致" in second.detail
+
+
+def test_skip_existing_reruns_when_the_prompt_changes(tmp_path):
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    clip.run_clip(
+        _FakeClient(), settings, core="a lone swordswoman",
+        name="reuse", skip_existing=True,
+    )
+
+    client = _FakeClient()
+    changed = clip.run_clip(
+        client, settings, core="a different scene entirely",
+        name="reuse", skip_existing=True,
+    )
+
+    assert changed.ok
+    assert len(client.queued) == 2, "提示词变了必须重跑"
+
+
+def test_skip_existing_is_off_by_default(tmp_path):
+    """``h3 clip`` 探索阶段同名覆盖是预期行为，不能偷偷跳过。"""
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    clip.run_clip(_FakeClient(), settings, core="a lone swordswoman", name="again")
+
+    client = _FakeClient()
+    clip.run_clip(client, settings, core="a lone swordswoman", name="again")
+
+    assert len(client.queued) == 2
 
 
 # --------------------------------------------------------------------------

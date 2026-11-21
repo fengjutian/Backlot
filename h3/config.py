@@ -7,13 +7,64 @@ HuggingFace 与 ModelScope 两个源分别实测核对。两边一致才写进�
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent
 
 GIB = 1024 ** 3
+
+# --------------------------------------------------------------------------
+# ComfyUI 启动参数（**唯一事实来源**）
+# --------------------------------------------------------------------------
+#
+# 这套参数原来抄在 5 个地方（project_runner、cli、advice、doctor、web），
+# 而且已经漂了：有的写 --reserve-vram 1.0、有的 1.5，有的干脆没有下面那三个
+# 「8GB 救星组」标志。照错的那份启动，正好复现 docs/04 §5.5 记录的 OOM。
+#
+# 所以只在这里定义一次；错误提示、体检建议、ps1 脚本、README 都引用它。
+# 回归测试（tests/test_launch_args.py）会检查文档/脚本里没有别的副本。
+
+#: 与显卡无关的基础标志。
+COMFY_BASE_FLAGS: tuple[str, ...] = (
+    "--preview-method", "none",
+    "--use-split-cross-attention",
+    "--reserve-vram", "1.5",
+    "--disable-metadata",
+)
+
+#: 8GB 卡 + 16GB 内存上三者**必须一起用**（实测，见 docs/04 §5.5）：
+#:
+#: * ``--disable-smart-memory``：用完就卸，编码器才能拿到 6.09 GiB 连续显存；
+#: * ``--fast-disk``：offload 落磁盘而不是物理内存；
+#: * ``--disable-pinned-memory``：关掉默认 6.4 GB 锁页内存。
+#:
+#: **不要加 ``--disable-fast-disk``**（那是反过来的意思）。
+COMFY_LOW_VRAM_FLAGS: tuple[str, ...] = (
+    "--disable-smart-memory",
+    "--fast-disk",
+    "--disable-pinned-memory",
+)
+
+#: 完整的启动标志（不含解释器与 ``main.py``）。
+COMFY_LAUNCH_FLAGS: tuple[str, ...] = COMFY_BASE_FLAGS + COMFY_LOW_VRAM_FLAGS
+
+#: ``subprocess`` 用的完整 argv（第一个元素是 ``main.py``，cwd 为 ComfyUI 根目录）。
+DEFAULT_COMFY_ARGS: tuple[str, ...] = ("main.py", *COMFY_LAUNCH_FLAGS)
+
+
+def comfy_launch_command(
+    python: str = "python",
+    *,
+    main: str = "main.py",
+    flags: tuple[str, ...] = COMFY_LAUNCH_FLAGS,
+) -> str:
+    """拼一条**能直接粘贴**的 ComfyUI 启动命令。
+
+    给错误提示和文档用：``python main.py --preview-method none ...``。
+    """
+    return " ".join([python, main, *flags])
 
 
 # --------------------------------------------------------------------------
@@ -264,16 +315,30 @@ def _env_path(name: str, default: str) -> Path:
 
 @dataclass(frozen=True)
 class Settings:
-    """全局设置。命令行参数优先级高于环境变量，环境变量高于默认值。"""
+    """全局设置。命令行参数优先级高于环境变量，环境变量高于默认值。
 
-    comfy_root: Path = _env_path("H3_COMFY_ROOT", r"C:\ComfyUI")
-    server: str = os.environ.get("H3_SERVER", "http://127.0.0.1:8188")
-    work_dir: Path = _env_path("H3_WORK_DIR", str(PROJECT_ROOT / "work"))
-    timeout: float = float(os.environ.get("H3_TIMEOUT", "3600"))
+    环境变量用 ``default_factory`` 读，**不是**在 import 时读：否则进程起来之后
+    再改 ``H3_WORK_DIR``（测试、嵌入式调用、长驻服务）就不生效了。
+    """
+
+    comfy_root: Path = field(
+        default_factory=lambda: _env_path("H3_COMFY_ROOT", r"C:\ComfyUI")
+    )
+    server: str = field(
+        default_factory=lambda: os.environ.get("H3_SERVER", "http://127.0.0.1:8188")
+    )
+    work_dir: Path = field(
+        default_factory=lambda: _env_path("H3_WORK_DIR", str(PROJECT_ROOT / "work"))
+    )
+    timeout: float = field(
+        default_factory=lambda: float(os.environ.get("H3_TIMEOUT", "3600"))
+    )
     verbose: bool = False
     #: 参考图长边上限（像素）。0 = 不缩放（原样送进去）。
     #: 压参考图能显著降低条件序列长度，在低内存机器上是最大的一根提速杠杆。
-    ref_max_side: int = int(os.environ.get("H3_REF_MAX_SIDE", "0"))
+    ref_max_side: int = field(
+        default_factory=lambda: int(os.environ.get("H3_REF_MAX_SIDE", "0"))
+    )
 
     # ---- 派生路径 ----
 

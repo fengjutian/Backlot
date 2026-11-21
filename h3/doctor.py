@@ -19,7 +19,14 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import MODELS, MODELS_OFFICIAL_VIDEO, TOTAL_MODEL_BYTES, GIB, Settings
+from .config import (
+    MODELS,
+    MODELS_OFFICIAL_VIDEO,
+    TOTAL_MODEL_BYTES,
+    GIB,
+    Settings,
+    comfy_launch_command,
+)
 
 OK = "OK"
 WARN = "WARN"
@@ -438,8 +445,7 @@ def check_server(report: DoctorReport, settings: Settings) -> None:
     except ComfyError:
         report.add(
             "ComfyUI 服务", WARN, f"连不上 {settings.server}",
-            "先启动 ComfyUI（python main.py --preview-method none "
-            "--use-split-cross-attention --reserve-vram 1.5）",
+            f"先启动 ComfyUI：{comfy_launch_command()}",
         )
         return
 

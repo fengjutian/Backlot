@@ -538,3 +538,87 @@ def test_run_story_survives_normalization_failure(monkeypatch, tmp_path):
     assert result.ok
     assert result.final is not None and result.final.is_file()
     assert result.audio_gain_db == 0.0
+
+# --------------------------------------------------------------------------
+# 切分：句首转场词不能把后面的切点一起废掉
+# --------------------------------------------------------------------------
+
+
+def test_leading_connector_does_not_block_later_splits():
+    """句首的「然后」左侧不足 4 字，不能因此放弃后面真正的切点。
+
+    真踩过：``"然后剑客缓缓转身看着他然后女侠拔剑出鞘"`` 只切出 1 镜。
+    """
+    from h3 import storyboard
+
+    scenes, _note = storyboard.split_scenes(
+        "然后剑客缓缓转身看着他然后女侠拔剑出鞘", limit=0,
+    )
+    assert len(scenes) == 2
+    assert "女侠" in scenes[1].description
+
+
+def test_split_still_works_without_leading_connector():
+    from h3 import storyboard
+
+    scenes, _note = storyboard.split_scenes(
+        "剑客缓缓转身看着他然后女侠拔剑出鞘", limit=0,
+    )
+    assert len(scenes) == 2
+
+# --------------------------------------------------------------------------
+# 续跑：completed scenes are skipped by fingerprint
+# --------------------------------------------------------------------------
+
+
+def test_story_resumes_completed_scenes_by_fingerprint(monkeypatch, tmp_path):
+    """默认 skip_existing=True：同样的故事重跑时，已完成的镜头不再重烧。"""
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    _stub_run_clip(monkeypatch, settings)
+    _capture_concat(monkeypatch)
+    _stub_normalize(monkeypatch)
+
+    captured: list[bool | None] = []
+    base = storyboard.clip_mod.run_clip
+
+    def spy(client, settings_, *, core, name="clip", **kw):
+        captured.append(kw.get("skip_existing"))
+        return base(client, settings_, core=core, name=name, **kw)
+
+    monkeypatch.setattr(storyboard.clip_mod, "run_clip", spy)
+
+    result = storyboard.run_story(
+        None, settings, core="剑出鞘。刺客冲上。他挥剑斩击。", name="story-resume",
+    )
+
+    assert result.ok
+    assert captured == [True, True, True]
+
+
+def test_story_force_disables_resume(monkeypatch, tmp_path):
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    _stub_run_clip(monkeypatch, settings)
+    _capture_concat(monkeypatch)
+    _stub_normalize(monkeypatch)
+
+    captured: list[bool | None] = []
+    base = storyboard.clip_mod.run_clip
+
+    def spy(client, settings_, *, core, name="clip", **kw):
+        captured.append(kw.get("skip_existing"))
+        return base(client, settings_, core=core, name=name, **kw)
+
+    monkeypatch.setattr(storyboard.clip_mod, "run_clip", spy)
+
+    storyboard.run_story(
+        None, settings, core="剑出鞘。刺客冲上。他挥剑斩击。",
+        name="story-force", force=True,
+    )
+
+    assert captured == [False, False, False]

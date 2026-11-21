@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     安装 MiniMax H3 所需的 ComfyUI 环境。
 
@@ -165,8 +165,8 @@ Write-Host ""
 Write-Host "下一步：" -ForegroundColor White
 Write-Host "  1) 下载模型（约 45.84 GiB）："
 Write-Host "     powershell -ExecutionPolicy Bypass -File scripts\download_models.ps1 -ComfyRoot `"$ComfyRoot`""
-Write-Host "  2) 启动 ComfyUI："
-Write-Host "     & `"$VenvPy`" `"$ComfyRoot\main.py`" --preview-method none --use-split-cross-attention --reserve-vram 1.5"
+Write-Host "  2) 启动 ComfyUI（8GB 卡救星组三个标志缺一不可，见 docs/04 §5.5）："
+Write-Host "     & `"$VenvPy`" `"$ComfyRoot\main.py`" --preview-method none --use-split-cross-attention --reserve-vram 1.5 --disable-metadata --disable-smart-memory --fast-disk --disable-pinned-memory"
 Write-Host "  3) 体检："
 Write-Host "     python -m h3 doctor --comfy-root `"$ComfyRoot`""
 exit 0

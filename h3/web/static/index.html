@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>空山剑影 · H3 短片输入页</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!--
+  刻意不引 Google Fonts：这是个本地工具，国内访问 fonts.googleapis.com 经常
+  直接超时，而 <link rel="stylesheet"> 会阻塞首屏渲染——页面会先白屏十几秒。
+  字体栈已经带了系统中文字体回退，删掉外链只影响字形，不影响功能。
+-->
 <style>
 :root{
   --bg:#f7f5f0; --card:#fff; --line:#e9e3d6; --line-soft:#f1ece1;
@@ -269,8 +271,11 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:16px;color:v
             <option value="56">56 帧（2.3s）</option>
             <option value="73" selected>73 帧（3.0s）</option>
             <option value="90">90 帧（3.8s）</option>
+            <option value="107">107 帧（4.5s）</option>
+            <option value="124">124 帧（5.2s）</option>
+            <option value="141">141 帧（5.9s）</option>
           </select>
-          <div class="hint">H3 只接受 17k+5 网格。</div>
+          <div class="hint">H3 只接受 17k+5 网格（5/22/39/…/124/141）。</div>
         </div>
         <div class="field">
           <label for="seed">种子</label>
@@ -282,6 +287,18 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:16px;color:v
           <input type="number" id="lufs" value="0" step="1">
           <div class="hint">LUFS，0 = 不处理。原生音效偏轻。</div>
         </div>
+      </div>
+
+      <div class="field">
+        <label for="style">风格底座</label>
+        <select id="style">
+          <option value="" selected>默认 · 胡金铨武侠（1970s 35mm）</option>
+          <option value="cyberpunk-blade-runner">赛博朋克 · 银翼杀手 1982</option>
+          <option value="no-figures-wuxia">空镜武侠 · 去掉人物激活器</option>
+          <option value="no-figures-cyberpunk">空镜赛博朋克</option>
+          <option value="@none">不加底座（完全自定义）</option>
+        </select>
+        <div class="hint">底座逐字复用；整批产物指向同一份，调子才不会飘。对应 <span class="mono">styles/&lt;名字&gt;.txt</span>。</div>
       </div>
 
       <div class="field">
@@ -540,6 +557,7 @@ $("btn-story").onclick = async () => {
     seed: $("seed").value === "" ? null : parseInt($("seed").value, 10),
     normalize_lufs: parseFloat($("lufs-story").value || "0"),
     refs: refPaths,
+    style: $("style").value,
   };
   $("btn-story").disabled = true;
   $("errbox").style.display = "none";
@@ -573,6 +591,7 @@ $("btn-preview").onclick = async () => {
       body: JSON.stringify({
         prompt, motion: $("motion").value.trim(),
         sound: $("sound").value.trim(), refs_count: refPaths.length,
+        style: $("style").value,
       }),
     });
     const data = await r.json();
@@ -601,6 +620,7 @@ $("btn-run").onclick = async () => {
     seed: $("seed").value === "" ? null : parseInt($("seed").value, 10),
     normalize_lufs: parseFloat($("lufs").value || "0"),
     refs: refPaths,
+    style: $("style").value,
   };
 
   $("btn-run").disabled = true;

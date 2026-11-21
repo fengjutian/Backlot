@@ -30,14 +30,16 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from . import assemble as assemble_mod
 from . import clip as clip_mod
+from . import graphs
+from . import manifest
 from . import project as project_mod
 from . import prompts as prompts_mod
 from .client import ComfyClient
-from .config import Settings
+from .config import DEFAULT_COMFY_ARGS, Settings
 
 Logger = Callable[[str], None]
 
@@ -189,46 +191,16 @@ def comfy_health(client: ComfyClient) -> bool | None:
         return None
 
 
-#: ComfyUI 的默认启动参数。
+#: ComfyUI 的默认启动参数在 :data:`h3.config.DEFAULT_COMFY_ARGS`。
 #:
-#: 8GB 卡 + 16GB 内存上这几个都是必须的，而且**别乱加**：
+#: 这套参数（尤其 ``--disable-smart-memory --fast-disk --disable-pinned-memory``
+#: 这三个「8GB 救星组」）以前在这个文件里定义、在那个文件里抄一份，已经漂过。
+#: 现在**只认 config 里的那一份**；要临时覆盖用环境变量 ``H3_COMFY_ARGS``
+#: （空格分隔，必须以 ``main.py`` 开头）。
 #:
-#: * ``--preview-method none`` —— 预览会在采样途中额外解码一张全尺寸图；
-#: * ``--use-split-cross-attention`` —— 分块注意力，省激活；
-#: * ``--reserve-vram 1.5`` —— 给 Windows 桌面合成器留够。
-#:
-#: 下面三个是**一起才有效**的「8GB 卡救星组」，少一个都不行（实测）：
-#:
-#: * ``--disable-smart-memory`` —— 强制「用完就卸载，不留在显存」。
-#:   没有它，``MiniMaxH3ImageConditioning`` 节点要申请一块 **6.09 GiB 连续**
-#:   显存（qwen3vl_32b 视觉编码器的 staged 权重）时，显存已经被 DiT 占掉
-#:   6.51 GiB，8 GiB 卡放不下 → ``torch.OutOfMemoryError``。
-#:   光开它不够：权重会全回**物理内存**，而 16GB 机器上物理内存只剩 0.15 GiB，
-#:   Windows 开始内存压缩，单镜跑 10 分钟还没出图。
-#: * ``--fast-disk`` —— offload 的落点是**磁盘**（本机 C/D 同属一块 NVMe）
-#:   而不是物理内存，所以上面那件事不会发生。
-#: * ``--disable-pinned-memory`` —— 关掉 ComfyUI 默认的 6.4 GB 锁页内存。
-#:   锁页是为了 offload 搬运快，但 16 GB 机器锁掉 6.4 GB 会把物理内存榨干。
-#:
-#: **不要加 ``--disable-fast-disk``。** 那个标志会关掉 ComfyUI 的
-#: 「磁盘后备动态加载」——本意是把模型权重留在 D 盘（而不是 RAM），
-#: 关掉之后权重全回 RAM，实测空闲内存从 7.1 GiB 掉到 0.5 GiB，
-#: Windows 开始「内存压缩」，模型在磁盘和内存之间来回搬运，一镜要跑 5 分钟以上。
-#:
-#: 实测对照（同一镜，首帧图）：默认参数偶发 OOM；``--disable-smart-memory``
-#: 单独 >10 分钟未出图；三个齐用 **279.1s 一次成功**。
-#:
-#: 用环境变量 ``H3_COMFY_ARGS`` 覆盖（空格分隔）。
-DEFAULT_COMFY_ARGS = (
-    "main.py",
-    "--preview-method", "none",
-    "--use-split-cross-attention",
-    "--reserve-vram", "1.5",
-    "--disable-metadata",
-    "--disable-smart-memory",
-    "--fast-disk",
-    "--disable-pinned-memory",
-)
+#: 详细实测见 docs/04 §5.5、docs/06 §21；docs/04 还记了**不要**加
+#: ``--disable-fast-disk``（那是反过来的意思）。
+
 
 
 def _pid_on_port(port: int) -> int | None:
@@ -246,7 +218,13 @@ def _pid_on_port(port: int) -> int | None:
             continue
         if parts[0].upper() != "TCP":
             continue
-        if f":{port}" not in parts[1]:
+        # 端口要**精确**匹配：用 ``":8188" in addr`` 会把 81880 也算进来，
+        # 然后去 taskkill 一个毫不相干的进程。
+        try:
+            local_port = int(parts[1].rsplit(":", 1)[-1])
+        except ValueError:
+            continue
+        if local_port != port:
             continue
         if parts[3].upper() not in ("LISTENING", "侦听"):
             continue
@@ -460,6 +438,52 @@ def extract_last_frame(ffmpeg: str, video: Path, dest: Path) -> Path:
 # --------------------------------------------------------------------------
 
 
+def _expected_refs(shot: project_mod.ProjectShot) -> int:
+    """这一镜**按设计**要挂几张参考图（dry-run 不解析真实文件，只数张数）。"""
+    return (1 if shot.relays else 0) + len(shot.asset_refs)
+
+
+def _shot_fingerprint(
+    settings: Settings,
+    all_shots: list[project_mod.ProjectShot],
+    shot_index: int,
+    prefix: str,
+    shot: project_mod.ProjectShot,
+    style: str | None,
+    seed: int,
+) -> str:
+    """这一镜产物的输入指纹。
+
+    接力帧按**内容**参与哈希：上一镜重拍之后末帧变了，这一镜就该重跑。
+    """
+    ref_paths: list[Path] = []
+    if shot.relays and shot_index > 0:
+        ref_paths.append(
+            settings.work_dir / RELAY_DIRNAME
+            / f"{prefix}-{all_shots[shot_index - 1].id}-last.png"
+        )
+    ref_paths += [settings.assets_dir / f"{ref_id}.png" for ref_id in shot.asset_refs]
+
+    return manifest.fingerprint({
+        "kind": "project-shot",
+        "core": shot.core,
+        "motion": shot.motion,
+        "sound": shot.sound,
+        "music": shot.music,
+        "video_prompt": shot_video_prompt(shot, shot_index + 1),
+        "width": shot.width,
+        "height": shot.height,
+        "frames": shot.frames,
+        "seed": seed,
+        "style": style or "",
+        "refs": [(path.name, manifest.file_digest(path)) for path in ref_paths],
+        "lora": graphs.VIDEO_LORA_8STEP,
+        "steps": graphs.VIDEO_SAMPLER["steps"],
+        # 项目模式永远不许减帧，指纹里写死，避免以后改了默认值还以为能复用。
+        "allow_shorter": False,
+    })
+
+
 def run_project(
     client: ComfyClient,
     settings: Settings,
@@ -473,15 +497,22 @@ def run_project(
     assemble: bool = True,
     restart_each_shot: bool = False,
     qa: bool = False,
+    only: Sequence[str] | None = None,
+    skip: Sequence[str] | None = None,
+    force: bool = False,
     log: Logger = _noop,
 ) -> ProjectResult:
     """跑一个项目：逐镜接力出片 → 拼接 → 响度归一化。
 
-    :param start: 从第几镜开始（1 起）。用来断点续跑。
-    :param limit: 只跑前 N 镜。``0`` = 全部。
+    :param start: 从第几镜开始（1 起）。用来断点续跑；越界直接报错。
+    :param limit: 最多跑几镜（在 ``--only/--skip`` 筛选之后）。``0`` = 全部。
+    :param only: 只跑这些镜 id（``S03,S05``）；``None`` = 不筛选。
+    :param skip: 跳过这些镜 id。
+    :param force: 已有产物也重跑（改了提示词/想要返工时用）。
+        默认会比对 :mod:`h3.manifest` 里的输入指纹：参数没变才跳过。
     :param out_name: 成片文件名，默认 ``<项目名>.mp4``。
-    :param retries: 单镜失败重试次数。
-    :param dry_run: 只打印每镜的提示词，不提交。
+    :param retries: 单镜最多尝试几次（含第一次）。
+    :param dry_run: 只打印每镜的提示词/API 图，不提交、不联网。
     :param assemble: 是否拼接成片并做响度归一化。
     :param restart_each_shot: **每镜之前重启一次 ComfyUI**。
 
@@ -501,16 +532,31 @@ def run_project(
     result = ProjectResult(name=project.name)
 
     all_shots = list(project.shots)
-    indices = list(range(len(all_shots)))
-    if start > 1:
-        indices = indices[start - 1:]
+    if start < 1:
+        raise ValueError(f"--from 必须从 1 开始，得到 {start}")
+    if start > len(all_shots):
+        raise ValueError(
+            f"--from {start} 超出镜头数：项目「{project.name}」只有 {len(all_shots)} 镜"
+        )
+
+    only_set = {x.strip().upper() for x in only} if only else None
+    skip_set = {x.strip().upper() for x in skip} if skip else set()
+    selected = [
+        index for index, shot in enumerate(all_shots)
+        if (only_set is None or shot.id.upper() in only_set)
+        and shot.id.upper() not in skip_set
+    ]
+    indices = [index for index in selected if index >= start - 1]
     if limit:
         indices = indices[:limit]
+    if not indices:
+        raise ValueError("筛选后没有可跑的镜头（检查 --from / --only / --skip）")
 
     #: 这次是否覆盖了**整条片子**。只有覆盖全片才允许拼接成片：
-    #: 分段跑（``--from`` / ``--limit``）拼出来的是一条残片，而目标文件名
-    #: 和成片是同一个（``work/clip/<项目名>.mp4``），会把上次的成片直接覆盖掉。
-    #: 拼不拼不是「顺便」的小事，是数据安全问题，所以判定放在这里、只认全片。
+    #: 分段跑（``--from`` / ``--limit`` / ``--only``）拼出来的是一条残片，
+    #: 而目标文件名和成片是同一个（``work/clip/<项目名>.mp4``），
+    #: 会把上次的成片直接覆盖掉。拼不拼不是「顺便」的小事，是数据安全
+    #: 问题，所以判定放在这里、只认全片。
     full_run = indices == list(range(len(all_shots)))
 
     ffmpeg = assemble_mod.find_ffmpeg(None)
@@ -534,9 +580,10 @@ def run_project(
     else:
         log(f"  风格底座：{project_mod.style_label(project.style)}")
 
-    stale = clear_queue(client)
-    if stale:
-        log(f"  清掉队列里 {stale} 个残留 prompt")
+    if not dry_run:
+        stale = clear_queue(client)
+        if stale:
+            log(f"  清掉队列里 {stale} 个残留 prompt")
 
     chain_broken = False
     for slot, shot_index in enumerate(indices, start=1):
@@ -545,6 +592,53 @@ def run_project(
         index = shot_index + 1
         label = f"{prefix}-{shot.id}"
         log(f"\n=== 镜 {slot}/{len(indices)}  {label} · {shot.title} ===")
+
+        # ---- 风格底座 ----
+        # ``None`` 是**合法值**：``@none`` 表示这一镜不加底座。
+        # run_clip 的约定就是 ``style=None`` = 不加底座。
+        if shot.style:
+            style = project_mod.resolve_style(shot.style)
+        else:
+            style = project_style
+
+        video_path = settings.clips_dir / f"{label}.mp4"
+        image_path = settings.clips_dir / f"{label}.png"
+
+        # ---- dry-run：不联网、也不看产物，只把提示词摊开 ----
+        # 参考图可能还没生成（接力帧要跑完上一镜才有），所以这里只数张数、
+        # 不去解析真实文件——否则离线 dry-run 会在第二镜就报「参考图缺失」。
+        if dry_run:
+            texts = clip_mod.compose_clip_prompts(
+                shot.core,
+                refs_count=_expected_refs(shot),
+                motion=shot.motion,
+                video_prompt=shot_video_prompt(shot, index),
+                soundscape=shot.sound or None,
+                style=style,
+            )
+            log(f"--- 首帧图提示词 ---\n{texts.image}\n--- 视频提示词 ---\n{texts.video}")
+            result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
+                                           "dry-run"))
+            continue
+
+        seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(shot.core)
+        key = _shot_fingerprint(settings, all_shots, shot_index, prefix,
+                                shot, style, seed)
+
+        # ---- 已有产物：比指纹，不只看文件在不在 ----
+        if not force and video_path.is_file() and video_path.stat().st_size > 1000:
+            state = manifest.state(settings.clips_dir, video_path.name, key)
+            if state in (manifest.MATCH, manifest.UNKNOWN):
+                detail = (
+                    "已存在且参数一致，跳过" if state == manifest.MATCH
+                    else "已存在（没有指纹记录），跳过；要重算加 --force"
+                )
+                log(f"    {detail}")
+                result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
+                                               detail))
+                _pull_relay(ffmpeg, relay, prefix, shot, video_path, log)
+                continue
+            log("    参数已变，重跑")
 
         # ---- 参考图：接力帧 / 资产 ----
         refs: list[Path] = []
@@ -579,38 +673,6 @@ def run_project(
         if broken:
             result.shots.append(ShotResult(shot.id, False, message="参考图缺失"))
             chain_broken = True
-            continue
-
-        # ---- 风格底座 ----
-        # ``None`` 是**合法值**：``@none`` 表示这一镜不加底座。
-        # run_clip 的约定就是 ``style=None`` = 不加底座。
-        if shot.style:
-            style = project_mod.resolve_style(shot.style)
-        else:
-            style = project_style
-
-        video_path = settings.clips_dir / f"{label}.mp4"
-        image_path = settings.clips_dir / f"{label}.png"
-
-        if video_path.is_file() and video_path.stat().st_size > 1000:
-            log("    已存在，跳过")
-            result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
-                                           "已存在，跳过"))
-            _pull_relay(ffmpeg, relay, prefix, shot, video_path, log)
-            continue
-
-        if dry_run:
-            texts = clip_mod.compose_clip_prompts(
-                shot.core,
-                refs_count=len(refs),
-                motion=shot.motion,
-                video_prompt=shot_video_prompt(shot, index),
-                soundscape=shot.sound or None,
-                style=style,
-            )
-            log(f"--- 首帧图提示词 ---\n{texts.image}\n--- 视频提示词 ---\n{texts.video}")
-            result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
-                                           "dry-run"))
             continue
 
         # ---- 渲染（带重试）----
@@ -659,8 +721,7 @@ def run_project(
                     name=label,
                     refs=refs,
                     frames=shot.frames,
-                    seed=shot.seed if shot.seed is not None
-                    else clip_mod.derive_seed(shot.core),
+                    seed=seed,
                     motion=shot.motion,
                     video_prompt=shot_video_prompt(shot, index),
                     soundscape=shot.sound or None,
@@ -695,6 +756,8 @@ def run_project(
             ShotResult(shot.id, True, time.time() - shot_started,
                        clip_result.image, clip_result.video, "ok")
         )
+        # 记下输入指纹：下次参数没变就跳过，变了就重跑。
+        manifest.mark(settings.clips_dir, video_path.name, key)
         _pull_relay(ffmpeg, relay, prefix, shot, clip_result.video, log)
 
     # ---- 拼接 ----

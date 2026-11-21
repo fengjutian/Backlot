@@ -38,8 +38,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from h3 import console
     from h3.config import Settings
     from h3.web.app import create_app
+
+    # 和 ``python -m h3`` 用同一套编码策略：中文 Windows 的 GBK 控制台
+    # 不能硬写 UTF-8，重定向到管道时也要和主程序一致。
+    console.configure_stdio()
 
     work_dir = Path(args.work_dir) if args.work_dir else Path(__file__).resolve().parents[2] / "work"
     settings = Settings(

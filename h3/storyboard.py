@@ -340,19 +340,30 @@ def _split_on_words(piece: str) -> list[str]:
     **必须取最早命中的那个词**，然后对左右两半**各自递归**。
     按固定顺序逐个试词会漏切：一段文字里若先命中了靠后的词
     （比如 ``Meanwhile``），它左半边里的 ``Then`` 就再也不会被检查了。
+
+    同一个词要看**所有出现位置**，不能只看 ``find()`` 的第一次：
+    句首那个「然后」左边不足 4 字会被放弃，如果就此跳过这个词，
+    后面真正能切开的「然后」也跟着失效。实测：
+    ``"然后剑客缓缓转身看着他然后女侠拔剑出鞘"`` 会得到 1 镜，
+    去掉句首的「然后」才是 2 镜。
     """
     best: tuple[int, str, str, str] | None = None
     low = piece.lower()
     for word in _SPLIT_WORDS:
-        idx = low.find(word.lower())
-        if idx < 0:
-            continue
-        left, right = piece[:idx], piece[idx + len(word):]
-        # 两侧都得够长，否则会把短语劈成两半
-        if len(left.strip()) < 4 or len(right.strip()) < 4:
-            continue
-        if best is None or idx < best[0]:
-            best = (idx, word, left, right)
+        needle = word.lower()
+        start = 0
+        while True:
+            idx = low.find(needle, start)
+            if idx < 0:
+                break
+            left, right = piece[:idx], piece[idx + len(word):]
+            # 两侧都得够长，否则会把短语劈成两半
+            if len(left.strip()) >= 4 and len(right.strip()) >= 4:
+                if best is None or idx < best[0]:
+                    best = (idx, word, left, right)
+                # 这个词最早的合法切点已经找到，后面的只会更晚
+                break
+            start = idx + 1
     if best is None:
         return [piece]
     _, _word, left, right = best
@@ -509,6 +520,7 @@ def run_story(
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
     sigma_shift: bool = False,
     allow_shorter: bool = False,
+    force: bool = False,
     log=lambda _s: None,
     on_scene=None,
 ) -> StoryResult:
@@ -526,6 +538,8 @@ def run_story(
     :param allow_shorter: 允许显存不足时用「减帧数」这一档降级。默认**不允许**——
         打开之后成片可能比 ``场景数 × frames`` 短，实际帧数以每镜的
         :attr:`h3.clip.ClipResult.frames` 为准。
+    :param force: 已有镜头也重跑。默认按输入指纹跳过——8 镜跑到第 7 镜失败，
+        重跑只补最后一镜，不用再烧前 6 镜。
     :param style: 风格底座。``None`` = 不加底座；默认是 :data:`h3.prompts.STYLE_BIBLE`。
         换题材时用 :func:`h3.prompts.resolve_style` 读 ``styles/<name>.txt``。
     :param on_scene: 进度回调 ``(index, status, SceneResult)``。
@@ -570,6 +584,9 @@ def run_story(
                 # 逐镜**不**归一化——留到成片那一步统一做，
                 # 否则镜与镜之间的强弱对比会被拉平。
                 normalize_lufs=0.0,
+                # 默认按指纹跳过已完成的镜头：跑到第 7 镜失败时，
+                # 重跑只补最后那几镜（8 镜全量重烧约 25 分钟）。
+                skip_existing=not force,
                 log=log,
             )
         except Exception as exc:  # noqa: BLE001 - 单镜失败不该炸掉整条

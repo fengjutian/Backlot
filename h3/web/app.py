@@ -40,10 +40,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import clip as clip_mod
+from .. import project as project_mod
 from .. import prompts as prompts_mod
 from .. import storyboard as storyboard_mod
-from ..client import ComfyClient
-from ..config import Settings
+from ..client import ComfyClient, ComfyError
+from ..config import Settings, comfy_launch_command
 
 #: 静态资源目录（输入页）
 STATIC_DIR = Path(__file__).parent / "static"
@@ -52,6 +53,19 @@ STATIC_DIR = Path(__file__).parent / "static"
 #: 不设上限的话一个 ``--host 0.0.0.0`` 就能被拿来打内存。
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
+#: 内存里最多保留多少个任务（按提交顺序淘汰已结束的）。
+#: 不设上限的话，一个常驻服务跑几百单就会把日志全攒在内存里。
+MAX_JOBS = 200
+
+#: 单个任务最多保留多少行日志（超了从头截）。
+MAX_LOG_LINES = 400
+
+#: 健康检查用的 HTTP 超时（秒）。
+#:
+#: ComfyUI 的 ``/system_stats`` 会碰 CUDA；分配器卡死时它会**挂住**。
+#: 用默认的 120s 超时 + 前端每 5 秒一次轮询，挂住的请求会越积越多。
+HEALTH_TIMEOUT = 3.0
+
 
 def _bearer(header: str | None) -> str:
     """从 ``Authorization: Bearer xxx`` 里取 token。"""
@@ -59,8 +73,41 @@ def _bearer(header: str | None) -> str:
         return header[7:].strip()
     return ""
 
-#: 允许的帧数：H3 只吃 17k+5 网格
-VALID_FRAMES = (5, 22, 39, 56, 73, 90, 107)
+
+def _check_frames(frames: int) -> int:
+    """帧数必须落在 ``17k+5`` 网格上。
+
+    以前这里写死了一张只到 107 的白名单，而模型和命令行都支持任意
+    17k+5（124 / 141 / …）。网页因此做不了 4.5 秒以上的镜头。
+    """
+    if not project_mod.valid_frames(frames):
+        raise HTTPException(
+            400,
+            f"帧数必须落在 17k+5 网格上（5/22/39/56/73/90/107/124...），收到 {frames}",
+        )
+    return frames
+
+
+def _check_size(width: int, height: int) -> None:
+    """分辨率必须是 32 的倍数，且别大到把 8GB 卡直接打爆。"""
+    for value, name in ((width, "宽度"), (height, "高度")):
+        if value % 32 or not (256 <= value <= 4096):
+            raise HTTPException(
+                400, f"{name}必须是 256–4096 之间、32 的倍数，收到 {value}"
+            )
+
+
+def _style_text(raw: str) -> str | None:
+    """把请求里的风格底座解析成正文。
+
+    空串 = 默认武侠底座；``@none`` = 明确不加；其它按
+    :func:`h3.prompts.resolve_style` 的规则（styles 名字或文件路径）。
+    """
+    try:
+        return prompts_mod.resolve_style(raw or prompts_mod.STYLE_DEFAULT)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(400, f"风格底座不可用：{exc}") from exc
+
 
 #: 一次最多几个场景。每个场景约 5 分半，太多就没法等了。
 #: 真实定义在 :mod:`h3.storyboard`——这里只做转发，避免两处各写一个数字跑偏。
@@ -87,6 +134,10 @@ class ClipRequest(BaseModel):
     skip_image: bool = Field(False, description="跳过出图，复用已有首帧图")
     width: int = Field(2048, description="首帧图宽度，32 的倍数")
     height: int = Field(864, description="首帧图高度，32 的倍数")
+    style: str = Field(
+        "", max_length=300,
+        description="风格底座：留空=默认武侠；@none=不加；styles 名字或文件路径",
+    )
 
 
 class StoryRequest(BaseModel):
@@ -103,6 +154,12 @@ class StoryRequest(BaseModel):
         description=f"成片目标响度 LUFS，0 = 不处理（默认 {storyboard_mod.DEFAULT_STORY_LUFS}）",
     )
     refs: list[str] = Field(default_factory=list, description="参考图路径")
+    width: int = Field(2048, description="每镜首帧图宽度，32 的倍数")
+    height: int = Field(864, description="每镜首帧图高度，32 的倍数")
+    style: str = Field(
+        "", max_length=300,
+        description="风格底座：留空=默认武侠；@none=不加；styles 名字或文件路径",
+    )
 
 
 class SplitRequest(BaseModel):
@@ -119,6 +176,7 @@ class PromptRequest(BaseModel):
     motion: str = Field("", max_length=500)
     sound: str = Field("", max_length=500)
     refs_count: int = Field(0, ge=0, le=4)
+    style: str = Field("", max_length=300)
 
 
 # --------------------------------------------------------------------------
@@ -145,6 +203,10 @@ class Job:
     prompts: dict[str, str] | None = None
     scenes: list[dict[str, Any]] = field(default_factory=list)
     """多场景模式下每个镜头的状态（单场景模式恒为空）。"""
+    style: str | None = None
+    """解析后的风格底座正文（``None`` = 明确不加底座）。"""
+    width: int = clip_mod.CLIP_IMAGE_RES[0]
+    height: int = clip_mod.CLIP_IMAGE_RES[1]
 
     def snapshot(self) -> dict[str, Any]:
         """给前端看的快照（JSON 友好）。"""
@@ -199,33 +261,29 @@ class JobManager:
     # -- 提交 ------------------------------------------------------------
 
     def submit(self, req: ClipRequest) -> Job:
-        if req.frames not in VALID_FRAMES:
-            raise HTTPException(
-                400,
-                f"帧数必须落在 17k+5 网格上（{'/'.join(map(str, VALID_FRAMES))}），"
-                f"收到 {req.frames}",
-            )
-        if req.width % 32 or req.height % 32:
-            raise HTTPException(400, "分辨率必须是 32 的倍数")
+        _check_frames(req.frames)
+        _check_size(req.width, req.height)
+        style = self._resolve_style(req.style)
 
         core = req.prompt.strip()
         name = self._resolve_name(req.name or clip_mod.slugify(core))
         job_id = uuid.uuid4().hex[:12]
-        job = Job(id=job_id, name=name, prompt=core)
+        job = Job(
+            id=job_id, name=name, prompt=core, style=style,
+            width=req.width, height=req.height,
+        )
         with self._lock:
             self._jobs[job_id] = job
             self._order.append(job_id)
+            self._prune_locked()
         self._pool.submit(self._run, job, req)
         return job
 
     def submit_story(self, req: StoryRequest) -> Job:
         """提交一条多场景的故事。"""
-        if req.frames not in VALID_FRAMES:
-            raise HTTPException(
-                400,
-                f"帧数必须落在 17k+5 网格上（{'/'.join(map(str, VALID_FRAMES))}），"
-                f"收到 {req.frames}",
-            )
+        _check_frames(req.frames)
+        _check_size(req.width, req.height)
+        style = self._resolve_style(req.style)
         core = req.prompt.strip()
         # 「自动」要解析成真实上限：否则 limit=0 会被当成不限，
         # 一段 20 句的故事能拆出 20 镜，跑将近两小时。
@@ -237,16 +295,36 @@ class JobManager:
 
         name = self._resolve_name(req.name or storyboard_mod.story_slug(core))
         job_id = uuid.uuid4().hex[:12]
-        job = Job(id=job_id, name=name, prompt=core, kind="story")
+        job = Job(
+            id=job_id, name=name, prompt=core, kind="story", style=style,
+            width=req.width, height=req.height,
+        )
         # 先把分镜结果填进去，页面立刻就能看到拆分结果（不用等生成）
         job.scenes = [{**s.to_dict(), "status": "pending"} for s in scenes]
         with self._lock:
             self._jobs[job_id] = job
             self._order.append(job_id)
+            self._prune_locked()
         if note:
             job.logs.append(note)
         self._pool.submit(self._run_story, job, req)
         return job
+
+    def _resolve_style(self, raw: str) -> str | None:
+        """把请求里的风格底座解析成正文（空串 = 默认武侠底座）。"""
+        return _style_text(raw)
+
+    def _prune_locked(self) -> None:
+        """只淘汰**已结束**的旧任务，别把正在跑的那条删掉。"""
+        while len(self._order) > MAX_JOBS:
+            for position, job_id in enumerate(self._order):
+                job = self._jobs.get(job_id)
+                if job is None or job.status not in {"queued", "running"}:
+                    self._order.pop(position)
+                    self._jobs.pop(job_id, None)
+                    break
+            else:
+                return
 
     def _resolve_name(self, base: str) -> str:
         """片段名去重，避免把上一条产物覆盖掉。"""
@@ -262,23 +340,34 @@ class JobManager:
 
     # -- 执行 ------------------------------------------------------------
 
+    @staticmethod
+    def _log_to(job: Job) -> Any:
+        """给任务挂一个「写日志」函数，超过上限从头截断。"""
+        def log(message: str) -> None:
+            text = message.strip()
+            if not text:
+                return
+            job.logs.append(text)
+            if len(job.logs) > MAX_LOG_LINES:
+                del job.logs[: len(job.logs) - MAX_LOG_LINES]
+
+        return log
+
+    def _offline_error(self) -> RuntimeError:
+        return RuntimeError(
+            f"连不上 ComfyUI（{self.settings.server}）。"
+            f"请先启动：{comfy_launch_command()}"
+        )
+
     def _run(self, job: Job, req: ClipRequest) -> None:
         job.status = "running"
         started = time.time()
-
-        def log(message: str) -> None:
-            text = message.strip()
-            if text:
-                job.logs.append(text)
+        log = self._log_to(job)
 
         try:
             client = ComfyClient(self.settings.server)
             if not client.ping():
-                raise RuntimeError(
-                    f"连不上 ComfyUI（{self.settings.server}）。"
-                    "请先启动：python main.py --preview-method none "
-                    "--use-split-cross-attention --reserve-vram 1.0 --disable-metadata --port 8188"
-                )
+                raise self._offline_error()
 
             refs = [self._resolve_ref(r) for r in req.refs]
             for ref in refs:
@@ -296,8 +385,9 @@ class JobManager:
                 motion=req.motion,
                 video_prompt=req.video_prompt or None,
                 soundscape=req.sound or None,
-                width=req.width,
-                height=req.height,
+                style=job.style,
+                width=job.width,
+                height=job.height,
                 skip_image=req.skip_image,
                 normalize_lufs=req.normalize_lufs,
                 log=log,
@@ -331,11 +421,7 @@ class JobManager:
         """多场景任务：拆 → 逐镜生成 → 串接。"""
         job.status = "running"
         started = time.time()
-
-        def log(message: str) -> None:
-            text = message.strip()
-            if text:
-                job.logs.append(text)
+        log = self._log_to(job)
 
         def on_scene(index: int, status: str, result) -> None:
             """把单镜进度写回 job.scenes，网页端轮询就能看到实时进度。"""
@@ -356,11 +442,7 @@ class JobManager:
         try:
             client = ComfyClient(self.settings.server)
             if not client.ping():
-                raise RuntimeError(
-                    f"连不上 ComfyUI（{self.settings.server}）。"
-                    "请先启动：python main.py --preview-method none "
-                    "--use-split-cross-attention --reserve-vram 1.0 --disable-metadata --port 8188"
-                )
+                raise self._offline_error()
 
             refs = [self._resolve_ref(r) for r in req.refs]
             for ref in refs:
@@ -376,6 +458,9 @@ class JobManager:
                 frames=req.frames,
                 seed=req.seed,
                 limit=storyboard_mod.effective_limit(req.limit),
+                width=job.width,
+                height=job.height,
+                style=job.style,
                 normalize_lufs=req.normalize_lufs,
                 log=log,
                 on_scene=on_scene,
@@ -491,13 +576,22 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        """ComfyUI 在不在、显存用了多少、队列有多长。"""
-        client = ComfyClient(settings.server)
+        """ComfyUI 在不在、显存用了多少、队列有多长。
+
+        只打**一次** ``/system_stats``，而且用短超时：这个接口会碰 CUDA，
+        分配器卡死时它会挂住，而前端每 5 秒轮询一次——用默认的 120s 超时
+        会让挂住的请求越积越多。
+        """
+        client = ComfyClient(settings.server, timeout=HEALTH_TIMEOUT)
         online = False
         used = total = 0
-        if client.ping():
+        try:
+            stats = client.system_stats()
+        except ComfyError:
+            stats = None
+        if stats is not None:
             online = True
-            used, total = client.vram_snapshot()
+            used, total = client.vram_snapshot(stats)
         return {
             "comfy": online,
             "server": settings.server,
@@ -521,7 +615,7 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             refs_count=req.refs_count,
             motion=req.motion,
             soundscape=req.sound or None,
-            style=prompts_mod.STYLE_BIBLE,
+            style=_style_text(req.style),
         )
         return {
             "image": texts.image,

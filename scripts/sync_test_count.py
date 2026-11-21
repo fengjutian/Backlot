@@ -22,6 +22,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 
+#: 和 ``h3`` 主程序用同一套输出编码策略。
+#: 走管道 / CI 采集时，不统一就会和 h3 的输出编码不一致（实测乱码）。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from h3 import console  # noqa: E402
+
+console.configure_stdio()
+
 #: README 里三处出现测试数量的写法。命名分组 ``n`` 统一指向那个数字。
 PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?P<n>\d+)(?P<suffix>\s*项自动回归测试)"),

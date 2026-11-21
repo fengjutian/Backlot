@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     一键流水线：起 ComfyUI -> 跑完整条链路 -> 关 ComfyUI。
 
@@ -51,7 +51,12 @@ function Start-Comfy {
         "--preview-method", "none",
         "--use-split-cross-attention",
         "--reserve-vram", $ReserveVram,
-        "--disable-metadata"
+        "--disable-metadata",
+        # 8GB 卡救星组：三者必须一起用（见 docs/04 §5.5）。
+        # 少一个都会在生图阶段 OOM 或把 16GB 内存榨干。
+        "--disable-smart-memory",
+        "--fast-disk",
+        "--disable-pinned-memory"
     )
     $script:proc = Start-Process -FilePath $Python -ArgumentList $args `
         -WorkingDirectory $ComfyRoot -PassThru -WindowStyle Minimized `

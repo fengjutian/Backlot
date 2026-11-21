@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from h3 import cli, clip as clip_mod, prompts
+from h3 import cli, clip as clip_mod, graphs, prompts
 from h3.config import GIB, MODELS, MODEL_BY_KEY, TOTAL_MODEL_BYTES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -261,6 +261,109 @@ def test_help_works():
     )
     assert proc.returncode == 0
     assert "doctor" in proc.stdout
+
+
+def test_version_flag():
+    proc = subprocess.run(
+        [sys.executable, "-m", "h3", "--version"],
+        cwd=str(ROOT), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=120,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "h3 1.0.0"
+
+
+# --------------------------------------------------------------------------
+# 视频参数：步数跟着 LoRA 档位走
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("choice", "steps", "filename"),
+    [
+        ("8step", 8, graphs.VIDEO_LORA_8STEP),
+        ("4step", 4, graphs.VIDEO_LORA_4STEP),
+        ("turbo-v4", 8, graphs.VIDEO_LORA_TURBO_V4),
+        ("turbo-v1", 8, graphs.VIDEO_LORA_TURBO_V1_850),
+        ("none", 20, None),
+    ],
+)
+def test_video_lora_brings_its_own_steps(choice, steps, filename):
+    parser = cli.build_parser()
+    args = parser.parse_args(["clip", "一段描述", "--video-lora", choice])
+    assert cli._video_steps(args) == steps
+    assert cli._video_lora(choice) == filename
+
+
+def test_video_steps_can_override_the_default():
+    args = cli.build_parser().parse_args(
+        ["clip", "一段描述", "--video-lora", "4step", "--video-steps", "6"]
+    )
+    assert cli._video_steps(args) == 6
+
+
+def test_lora_low_vram_flag_exists():
+    args = cli.build_parser().parse_args(["clip", "一段描述", "--lora-low-vram"])
+    assert args.lora_low_vram is True
+
+
+# --------------------------------------------------------------------------
+# project 子命令：全局参数、筛选参数、边界
+# --------------------------------------------------------------------------
+
+
+def test_project_subcommand_accepts_global_options_after_command():
+    """``h3 project run <name> -v --server X`` 要和其它子命令一样能用。"""
+    parser = cli.build_parser()
+    args = parser.parse_args([
+        "project", "run", "dragon-inn",
+        "--server", "http://x:1234", "-v", "--only", "S03",
+    ])
+    assert args.server == "http://x:1234"
+    assert args.verbose is True
+    assert args.only == "S03"
+    assert args.force is False
+
+
+def test_project_run_rejects_out_of_range_from(capsys):
+    assert cli.main([
+        "project", "run", "dragon-inn", "--from", "13", "--dry-run",
+        "--server", "http://127.0.0.1:9",
+    ]) == 1
+    out = capsys.readouterr().out
+    assert "超出镜头数" in out
+
+
+# --------------------------------------------------------------------------
+# dry-run 完全不联网
+# --------------------------------------------------------------------------
+
+
+def test_clip_dry_run_does_not_need_a_server(capsys):
+    """dry-run 只建 API 图，连不上 ComfyUI 也必须能出图。"""
+    assert cli.main([
+        "clip", "竹林空镜", "--dry-run", "--server", "http://127.0.0.1:9",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "MiniMaxH3ImageConditioning" in out
+
+
+def test_gen_dry_run_shows_graph_even_if_artifact_exists(tmp_path, capsys):
+    """有旧产物时 dry-run 不能被「已存在」挡掉——它本来就不写盘。"""
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    (settings.assets_dir / "A1.png").write_bytes(b"old")
+
+    code = cli.main([
+        "gen", "assets", "--only", "A1", "--dry-run",
+        "--work-dir", str(tmp_path), "--server", "http://127.0.0.1:9",
+    ])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "UNETLoader" in out
+    assert "已存在" not in out
 
 
 def test_output_chinese_is_not_mangled():

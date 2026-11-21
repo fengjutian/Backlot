@@ -35,6 +35,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .config import comfy_launch_command
+
+#: ComfyUI 启动命令（**唯一来源**是 h3.config.COMFY_LAUNCH_FLAGS）。
+#:
+#: 以前这里手抄了一份，还漏了 8GB 卡救星组的三件套——照着提示启动，
+#: 正好复现 docs/04 §5.5 的 OOM。
+_COMFY_CMD = comfy_launch_command(r"C:\ComfyUI\venv\Scripts\python.exe")
+
 
 @dataclass(frozen=True)
 class Advice:
@@ -112,8 +120,7 @@ _RULES: tuple[_Rule, ...] = (
         "再从失败的那一镜续跑（h3 project run 的 --from / gen 的 --only）。",
         (
             "tasklist | findstr python     # 确认是哪个进程占着 8188",
-            "C:\\ComfyUI\\venv\\Scripts\\python.exe main.py --preview-method none "
-            "--use-split-cross-attention --reserve-vram 1.5",
+            _COMFY_CMD,
         ),
     ),
     # ---- 3. 服务没起来 ----
@@ -126,8 +133,7 @@ _RULES: tuple[_Rule, ...] = (
         "先确认服务在监听，再确认地址一致（默认 http://127.0.0.1:8188）。",
         (
             "python -m h3 doctor --no-online",
-            "C:\\ComfyUI\\venv\\Scripts\\python.exe main.py --preview-method none "
-            "--use-split-cross-attention --reserve-vram 1.5",
+            _COMFY_CMD,
         ),
     ),
     # ---- 4. API 图被拒：键名 / 枚举漂移 ----

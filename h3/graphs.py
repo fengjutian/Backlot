@@ -65,6 +65,42 @@ VIDEO_LORA_4STEP = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetenso
 VIDEO_LORA_TURBO_V4 = "minimax_h3_turbo_v4_step600_ema.safetensors"
 VIDEO_LORA_TURBO_V1_850 = "minimax_h3_turbo_4step_ema_ckpt850.safetensors"
 
+#: ``--video-lora`` 的档位表：名字 → ``(LoRA 文件名, 配套采样步数)``。
+#:
+#: **步数是档位的一部分**，不能拆成两个互不相干的开关：
+#: 4 步 LoRA 跑 8 步是白烧一倍时间，基座(``none``)跑 8 步则是质量塌。
+#: 以前 CLI 里这两个参数各写各的，默认步数恒为 8，配 4step 或 none 都是错的。
+#:
+#: 步数取值的依据：
+#:
+#: * ``8step`` / ``4step`` —— 与文件名里的步数一致；
+#: * ``turbo-v4`` / ``turbo-v1`` —— ``scripts/turbo_lora_probe.py`` 的对比臂
+#:   统一用 8 步，所以这里也取 8（v4 在 6~8 步都稳，要更快可以显式
+#:   ``--video-steps 6``）；
+#: * ``none`` —— 基座按官方 20 步。
+VIDEO_LORA_CHOICES: dict[str, tuple[str | None, int]] = {
+    "8step": (VIDEO_LORA_8STEP, 8),
+    "4step": (VIDEO_LORA_4STEP, 4),
+    "turbo-v4": (VIDEO_LORA_TURBO_V4, 8),
+    "turbo-v1": (VIDEO_LORA_TURBO_V1_850, 8),
+    "none": (None, 20),
+}
+
+
+def resolve_video_lora(choice: str) -> tuple[str | None, int]:
+    """把 ``--video-lora`` 的档位名解析成 ``(文件名, 默认步数)``。
+
+    :raises ValueError: 档位名不认识（错误信息里列出可用档位）。
+    """
+    try:
+        return VIDEO_LORA_CHOICES[choice]
+    except KeyError:
+        raise ValueError(
+            f"未知的 --video-lora 取值 {choice!r}，"
+            f"可选：{', '.join(VIDEO_LORA_CHOICES)}"
+        ) from None
+
+
 #: 这些 LoRA **必须**用 ``MiniMaxH3TurboLoRA`` 节点挂，不能用普通
 #: ``LoraLoaderModelOnly``。
 #:

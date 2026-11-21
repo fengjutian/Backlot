@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from h3 import clip as clip_mod
+from h3.client import ComfyError
 from h3.config import Settings
 from h3.web import app as web_app
 
@@ -43,13 +44,17 @@ def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 class _OfflineComfy:
     """连不上的 ComfyUI。"""
 
-    def __init__(self, server: str) -> None:
+    def __init__(self, server: str, **kwargs) -> None:
         self.server = server
+        self.kwargs = kwargs
 
     def ping(self) -> bool:
         return False
 
-    def vram_snapshot(self) -> tuple[int, int]:
+    def system_stats(self) -> dict:
+        raise ComfyError("offline")
+
+    def vram_snapshot(self, stats=None) -> tuple[int, int]:
         return (0, 0)
 
 
@@ -57,7 +62,10 @@ class _OnlineComfy(_OfflineComfy):
     def ping(self) -> bool:
         return True
 
-    def vram_snapshot(self) -> tuple[int, int]:
+    def system_stats(self) -> dict:
+        return {"devices": [{"vram_total": 8 * 10**9, "vram_free": 4 * 10**9}]}
+
+    def vram_snapshot(self, stats=None) -> tuple[int, int]:
         return (4 * 10**9, 8 * 10**9)
 
 
@@ -574,3 +582,82 @@ def test_story_job_appears_in_history(client: TestClient):
     client.post("/api/story", json={"prompt": "剑出鞘。刺客冲上来。"})
     jobs = client.get("/api/clips").json()["jobs"]
     assert any(j["kind"] == "story" for j in jobs)
+
+# --------------------------------------------------------------------------
+# 帧数网格 / 风格底座 / 健康检查 / 任务淘汰
+# --------------------------------------------------------------------------
+
+
+def test_frame_counts_beyond_107_are_accepted(client: TestClient):
+    """124 也在 17k+5 网格上，不该被一张只到 107 的白名单挡住。"""
+    response = client.post("/api/clips", json={"prompt": "竹林空镜", "frames": 124})
+    assert response.status_code == 202
+
+
+def test_frames_off_grid_are_rejected(client: TestClient):
+    response = client.post("/api/clips", json={"prompt": "竹林空镜", "frames": 123})
+    assert response.status_code == 400
+
+
+def test_preview_respects_the_style_request(client: TestClient):
+    from h3 import prompts
+
+    default = client.post("/api/prompts", json={"prompt": "竹林空镜"}).json()
+    assert prompts.STYLE_BIBLE in default["image"]
+
+    none = client.post(
+        "/api/prompts", json={"prompt": "竹林空镜", "style": "@none"},
+    ).json()
+    assert prompts.STYLE_BIBLE not in none["image"]
+
+
+def test_unknown_style_is_rejected(client: TestClient):
+    response = client.post("/api/prompts", json={"prompt": "竹林", "style": "@nope"})
+    assert response.status_code == 400
+
+
+def test_absurd_resolution_is_rejected(client: TestClient):
+    response = client.post(
+        "/api/clips",
+        json={"prompt": "竹林", "width": 8192, "height": 8192},
+    )
+    assert response.status_code == 400
+
+
+def test_health_uses_a_single_system_stats_call(settings: Settings, monkeypatch):
+    calls: list[dict] = []
+
+    class _Counting(_OnlineComfy):
+        def __init__(self, server: str, **kwargs) -> None:
+            super().__init__(server, **kwargs)
+            calls.append(kwargs)
+
+        def system_stats(self) -> dict:
+            calls.append({"hit": True})
+            return super().system_stats()
+
+    monkeypatch.setattr(web_app, "ComfyClient", _Counting)
+    client = TestClient(web_app.create_app(settings))
+
+    payload = client.get("/api/health").json()
+
+    assert payload["comfy"] is True
+    assert sum(1 for call in calls if call.get("hit")) == 1
+    assert calls[0]["timeout"] == web_app.HEALTH_TIMEOUT
+
+
+def test_job_pruning_keeps_running_jobs(settings: Settings, monkeypatch):
+    manager = web_app.JobManager(settings)
+    monkeypatch.setattr(web_app, "MAX_JOBS", 3)
+
+    with manager._lock:
+        for index, status in enumerate(["done", "running", "done", "queued", "done"]):
+            job = web_app.Job(id=f"j{index}", name=f"n{index}", prompt="p", status=status)
+            manager._jobs[job.id] = job
+            manager._order.append(job.id)
+        manager._prune_locked()
+        kept = list(manager._order)
+
+    manager.shutdown()
+    assert len(kept) == 3
+    assert "j1" in kept and "j3" in kept, "运行/排队的任务不能被淘汰"

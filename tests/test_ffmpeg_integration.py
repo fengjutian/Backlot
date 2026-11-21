@@ -50,6 +50,20 @@ def test_trim_produces_requested_duration(tmp_path: pathlib.Path):
     assert abs(duration - 2.5) < 0.06
 
 
+def test_trim_head_freeze_keeps_duration_and_audio(tmp_path: pathlib.Path):
+    """开头定格（tpad + adelay）必须被 ffmpeg 接受，且总时长不变。"""
+    ffmpeg = _ffmpeg_or_skip()
+    src = _make_clip(ffmpeg, tmp_path / "src.mp4", 3.0, 440)
+    dest = tmp_path / "frozen.mp4"
+    assemble.run(assemble.build_trim_cmd(
+        ffmpeg=ffmpeg, src=src, dest=dest, duration=2.0,
+        has_audio_stream=True, head_freeze=0.5,
+    ))
+    duration = assemble.probe_duration(dest, assemble.find_ffprobe(), ffmpeg)
+    assert abs(duration - 2.0) < 0.06
+    assert assemble.has_audio(dest, assemble.find_ffprobe(), ffmpeg)
+
+
 def test_trim_adds_audio_when_missing(tmp_path: pathlib.Path):
     """无声源补静音轨后，成品必须带音轨。"""
     ffmpeg = _ffmpeg_or_skip()

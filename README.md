@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 554 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 612 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -45,9 +45,10 @@ powershell -ExecutionPolicy Bypass -File scripts\download_models.ps1 -ComfyRoot 
 # ③ 体检
 python -m h3 doctor --comfy-root C:\ComfyUI
 
-# ④ 起 ComfyUI（8GB 显存专用参数）
+# ④ 起 ComfyUI（8GB 显存专用参数，三个救星标志缺一不可，见 docs/04 §5.5）
 C:\ComfyUI\venv\Scripts\python.exe C:\ComfyUI\main.py `
-    --preview-method none --use-split-cross-attention --reserve-vram 1.0
+    --preview-method none --use-split-cross-attention --reserve-vram 1.5 `
+    --disable-metadata --disable-smart-memory --fast-disk --disable-pinned-memory
 
 # ⑤ 跑流水线
 python -m h3 gen assets     # 5 张资产底图
@@ -101,6 +102,7 @@ minimax-h3/
 │   ├── doctor.py                   环境体检
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
 │   ├── history.py                  本机耗时历史 + 开跑前预估（按生产阶段取样）
+│   ├── manifest.py                 产物输入指纹（改提示词/种子后不再误跳过）
 │   ├── qa.py                       量化验收（静帧/色调/人物一致性），可选 numpy+Pillow
 │   ├── degrade.py                  OOM 阶梯降级（参考图 → 分辨率 → 帧数）
 │   ├── cli.py                      命令行入口
@@ -109,7 +111,7 @@ minimax-h3/
 │   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
 │   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          554 项 pytest 回归测试
+└── tests/                          612 项 pytest 回归测试
 ```
 
 ---
@@ -352,7 +354,7 @@ python -m h3 web --port 8080
 ## 开发
 
 ```powershell
-python -m pytest tests -q     # 554 项测试
+python -m pytest tests -q     # 612 项测试
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 ```
 
@@ -361,6 +363,8 @@ CI 跑同样的三件事：ruff、pytest、`scripts/sync_docs_prompts.py --check
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、
 参考图依赖关系、**提示词否定词回归**（守住「无 CFG 模型不写 `no XXX`」这条铁律）、
+**产物输入指纹**（改提示词 / 改 seed / 换参考图必须重跑，参数没变必须跳过）、
+**启动参数单一来源**（README / ps1 / 报错提示不许抄漏 8GB 救星组）、
 API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频响度归一化、
 **控制台输出编码自适应**（中文 Windows 上不乱码）、CLI 端到端、**FastAPI 输入页的 HTTP 路径**（提交 / 轮询 / 产物读取 / 路径穿越拦截 / 单 worker 队列）、
 **故事自动分镜**（拆分规则、否定词剥离、景别 / 运动派生、场景数硬上限、拼接、

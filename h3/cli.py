@@ -33,8 +33,9 @@ from . import graphs, history as history_mod, plan, prompts as prompts_mod, runn
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
+from . import __version__
 from .client import ComfyClient, ComfyError
-from .config import MODELS, MODEL_PE, Settings
+from .config import MODELS, MODEL_PE, Settings, comfy_launch_command
 
 
 # --------------------------------------------------------------------------
@@ -81,10 +82,17 @@ def _client(settings: Settings) -> ComfyClient:
     if not client.ping():
         raise SystemExit(
             f"连不上 ComfyUI：{settings.server}\n"
-            "请先启动：python main.py --preview-method none "
-            "--use-split-cross-attention --reserve-vram 1.5"
+            f"请先启动：{comfy_launch_command()}"
         )
     return client
+
+
+def _client_offline(settings: Settings) -> ComfyClient:
+    """不 ping 的 client：``--dry-run`` 用。
+
+    dry-run 只建 API 图、不提交，本来就不该要求 ComfyUI 在跑。
+    """
+    return ComfyClient(settings.server)
 
 
 def _print_advice(subject: object) -> None:
@@ -127,23 +135,27 @@ def _forecast_for_stage(settings: Settings, stage: str) -> history_mod.Forecast:
     return history_mod.Forecast(rows=[r for r in forecast.rows if r.stage == title])
 
 
-#: Turbo LoRA 的档位。步数必须跟 LoRA 配套。
-VIDEO_LORA_CHOICES = {
-    "8step": graphs.VIDEO_LORA_8STEP,
-    "4step": graphs.VIDEO_LORA_4STEP,
-    "none": None,
-}
+#: Turbo LoRA 的档位表（真身在 :mod:`h3.graphs`）。
+#:
+#: **步数跟着档位走**：``4step`` 必须配 4 步，``none``（基座）要 20 步。
+#: 以前 CLI 里步数恒为 8，接 4 步 LoRA 是白烧时间、接基座是质量塌。
+VIDEO_LORA_CHOICES = graphs.VIDEO_LORA_CHOICES
 
 
 def _video_lora(choice: str) -> str | None:
     """把 ``--video-lora`` 的档位名解析成实际文件名。"""
     try:
-        return VIDEO_LORA_CHOICES[choice]
-    except KeyError:
-        raise SystemExit(
-            f"未知的 --video-lora 取值 {choice!r}，"
-            f"可选：{', '.join(VIDEO_LORA_CHOICES)}"
-        ) from None
+        return graphs.resolve_video_lora(choice)[0]
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
+
+def _video_steps(args: argparse.Namespace) -> int:
+    """实际生效的采样步数：没显式给就用档位配套的默认值。"""
+    explicit = getattr(args, "video_steps", None)
+    if explicit is not None:
+        return int(explicit)
+    return graphs.resolve_video_lora(args.video_lora)[1]
 
 
 def _style_from_args(args: argparse.Namespace) -> str | None:
@@ -278,7 +290,7 @@ def cmd_models(args: argparse.Namespace) -> int:
 def cmd_gen(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
     settings.ensure_dirs()
-    client = _client(settings)
+    client = _client_offline(settings) if args.dry_run else _client(settings)
     log = _make_logger(args.verbose)
     only = args.only.split(",") if args.only else None
     skip = args.skip.split(",") if args.skip else None
@@ -303,11 +315,12 @@ def cmd_gen(args: argparse.Namespace) -> int:
             client, settings, only=only, skip=skip,
             resume=not args.force, seed_bump=args.seed_bump,
             dry_run=args.dry_run,
-            steps=args.video_steps,
+            steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
+            turbo_low_vram=args.lora_low_vram,
             log=log,
         )
 
@@ -320,7 +333,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
     """``h3 clip`` —— 给一句提示词，出一段带原生音效的武侠片段。"""
     settings = _settings_from_args(args)
     settings.ensure_dirs()
-    client = _client(settings)
+    client = _client_offline(settings) if args.dry_run else _client(settings)
     log = _make_logger(args.verbose)
 
     core = " ".join(args.prompt).strip()
@@ -371,11 +384,12 @@ def cmd_clip(args: argparse.Namespace) -> int:
             style=style,
             width=args.width,
             height=args.height,
-            steps=args.video_steps,
+            steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
+            turbo_low_vram=args.lora_low_vram,
             skip_image=args.skip_image,
             dry_run=args.dry_run,
             normalize_lufs=args.normalize_lufs,
@@ -458,7 +472,7 @@ def cmd_story(args: argparse.Namespace) -> int:
     _echo("")
 
     if args.dry_run:
-        client = _client(settings)
+        client = _client_offline(settings)
         result = storyboard_mod.run_story(
             client, settings,
             core=core,
@@ -473,12 +487,13 @@ def cmd_story(args: argparse.Namespace) -> int:
             dry_run=True,
             normalize_lufs=args.normalize_lufs,
             style=style,
-            steps=args.video_steps,
+            steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
             allow_shorter=args.allow_shorter,
+            force=args.force,
             log=log,
         )
         _echo("")
@@ -511,12 +526,13 @@ def cmd_story(args: argparse.Namespace) -> int:
             skip_image=args.skip_image,
             normalize_lufs=args.normalize_lufs,
             style=style,
-            steps=args.video_steps,
+            steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
                        else args.video_attention),
             sigma_shift=args.video_sigma_shift,
             allow_shorter=args.allow_shorter,
+            force=args.force,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -643,7 +659,7 @@ def cmd_project_assets(args: argparse.Namespace) -> int:
               "传资产定义。")
         return 1
 
-    client = _client(settings)
+    client = _client_offline(settings) if args.dry_run else _client(settings)
     log = _make_logger(args.verbose)
     only = args.only.split(",") if args.only else None
     skip = args.skip.split(",") if args.skip else None
@@ -678,9 +694,15 @@ def cmd_project_run(args: argparse.Namespace) -> int:
         return 1
 
     log = _make_logger(args.verbose)
-    # ``--restart-each-shot`` 时 ComfyUI 本来就要每镜重启一次，
-    # 所以一开始没起来也无所谓 —— 让运行器去拉起来。
-    if args.restart_each_shot:
+    only = [x for x in (args.only or "").split(",") if x.strip()]
+    skip = [x for x in (args.skip or "").split(",") if x.strip()]
+
+    # dry-run 只拼提示词，**不联网**：连不上 ComfyUI 也应该能看提示词。
+    if args.dry_run:
+        client = _client_offline(settings)
+    elif args.restart_each_shot:
+        # ``--restart-each-shot`` 时 ComfyUI 本来就要每镜重启一次，
+        # 所以一开始没起来也无所谓 —— 让运行器去拉起来。
         if not ComfyClient(settings.server).ping():
             _echo("ComfyUI 没在跑，每镜重启模式会自己拉起来…")
         client = ComfyClient(settings.server)
@@ -689,10 +711,14 @@ def cmd_project_run(args: argparse.Namespace) -> int:
 
     if not args.dry_run:
         forecast = history_mod.forecast_project(settings, project)
-        if args.start > 1 or args.limit:
+        only_set = {x.upper() for x in only} or None
+        skip_set = {x.upper() for x in skip}
+        if args.start > 1 or args.limit or only or skip:
             keep = [
                 row for row in forecast.rows
                 if _shot_in_window(row.label, project, args.start, args.limit)
+                and (only_set is None or row.label.upper() in only_set)
+                and row.label.upper() not in skip_set
             ]
             forecast = history_mod.Forecast(rows=keep)
         _print_eta(forecast)
@@ -709,6 +735,9 @@ def cmd_project_run(args: argparse.Namespace) -> int:
             assemble=not args.no_assemble,
             restart_each_shot=args.restart_each_shot,
             qa=args.qa,
+            only=only or None,
+            skip=skip or None,
+            force=args.force,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -717,7 +746,12 @@ def cmd_project_run(args: argparse.Namespace) -> int:
         return 1
 
     _echo("")
-    _echo(f"完成: {project.title}")
+    done = [shot for shot in result.shots if shot.ok]
+    if result.ok:
+        _echo(f"完成: {project.title}（{len(done)} 镜）")
+    else:
+        _echo(f"未完成: {project.title}"
+              f"（{len(done)}/{len(result.shots)} 镜成功）")
     for shot in result.shots:
         mark = "OK " if shot.ok else "失败"
         _echo(f"  {mark} {shot.id}  {shot.message}")
@@ -1041,6 +1075,38 @@ def cmd_all(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 
 
+def _add_video_options(parser: argparse.ArgumentParser) -> None:
+    """三个入口（gen / clip / story）共用的视频参数。
+
+    以前这段在三个子命令里各抄一遍，已经漂过：``--video-steps`` 的默认值
+    三处都是 8，配 4 步 LoRA 或基座都是错的。现在只写一份，步数由档位带出。
+    """
+    parser.add_argument(
+        "--video-steps", type=int, default=None,
+        help="视频采样步数。默认跟着 --video-lora 走"
+             "（8step=8 / 4step=4 / turbo-*=8 / none=20），显式给才覆盖",
+    )
+    parser.add_argument(
+        "--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
+        help="视频 Turbo LoRA 档位："
+             + " / ".join(f"{name}={steps}步"
+                          for name, (_file, steps) in VIDEO_LORA_CHOICES.items()),
+    )
+    parser.add_argument(
+        "--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
+        help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention",
+    )
+    parser.add_argument(
+        "--video-sigma-shift", action="store_true",
+        help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）",
+    )
+    parser.add_argument(
+        "--lora-low-vram", action="store_true",
+        help="MiniMaxH3TurboLoRA 用 low_vram（merge 进权重，峰值显存最低，"
+             "但量化基座上会明显变软；8GB 卡 OOM 时才开）",
+    )
+
+
 def _add_global_options(parser: argparse.ArgumentParser, *, suppress: bool) -> None:
     """把全局参数挂到 parser 上。
 
@@ -1094,6 +1160,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="h3",
         description="MiniMax H3 / H3-Image 短片自动化流水线",
     )
+    parser.add_argument(
+        "--version", action="version", version=f"h3 {__version__}",
+        help="打印版本号后退出",
+    )
     _add_global_options(parser, suppress=False)
 
     # 子命令也接受同一批全局参数（用 SUPPRESS 避免默认值互相覆盖）
@@ -1121,15 +1191,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip", help="跳过指定 id，逗号分隔")
     p.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
     p.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
-    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
-    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
-                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
-    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
-                   help="视频 Turbo LoRA 档位：8step / 4step / none")
-    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
-                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
-    p.add_argument("--video-sigma-shift", action="store_true",
-                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
+    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
+    _add_video_options(p)
     p.set_defaults(func=cmd_gen)
 
     p = sub.add_parser("dump-graph", parents=[common], help="打印某个任务的 API 图")
@@ -1166,15 +1229,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "默认 0=不处理；想听清楚就传 -20 之类")
     p.add_argument("--allow-shorter", action="store_true",
                    help="显存不足时允许用「减帧数」这一档自动降级（会缩短成片，默认不允许）")
-    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
-    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
-                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
-    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
-                   help="视频 Turbo LoRA 档位：8step / 4step / none")
-    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
-                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
-    p.add_argument("--video-sigma-shift", action="store_true",
-                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
+    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
+    _add_video_options(p)
     p.set_defaults(func=cmd_clip)
 
     p = sub.add_parser(
@@ -1205,16 +1261,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-shorter", action="store_true",
                    help="显存不足时允许逐镜用「减帧数」这一档自动降级"
                         "（成片可能变短，默认不允许）")
+    p.add_argument("--force", action="store_true",
+                   help="已有镜头也重跑。默认按输入指纹跳过已完成的镜头"
+                        "（中途失败时重跑只补没跑完的）")
     p.add_argument("--dry-run", action="store_true",
-                   help="只拆分并打印每镜的 API 图，不提交、不拼接")
-    p.add_argument("--video-steps", type=int, default=graphs.VIDEO_SAMPLER["steps"],
-                   help="视频采样步数（要跟 Turbo LoRA 配套：8 步 LoRA 配 8 步）")
-    p.add_argument("--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
-                   help="视频 Turbo LoRA 档位：8step / 4step / none")
-    p.add_argument("--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
-                   help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention")
-    p.add_argument("--video-sigma-shift", action="store_true",
-                   help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
+                   help="只拆分并打印每镜的 API 图，不提交、不拼接、不联网")
+    _add_video_options(p)
     p.set_defaults(func=cmd_story)
 
     p = sub.add_parser(
@@ -1223,39 +1275,49 @@ def build_parser() -> argparse.ArgumentParser:
     )
     project_sub = p.add_subparsers(dest="project_command", required=True)
 
-    pp = project_sub.add_parser("list", help="列出所有项目")
+    # 子命令也挂 common：``h3 project run dragon-inn --verbose`` 这种写法
+    # 和其它子命令保持一致（以前这里会报 unrecognized arguments）。
+    pp = project_sub.add_parser("list", parents=[common], help="列出所有项目")
     pp.set_defaults(func=cmd_project_list)
 
-    pp = project_sub.add_parser("show", help="摊开一个项目的分镜与提示词")
+    pp = project_sub.add_parser("show", parents=[common],
+                                help="摊开一个项目的分镜与提示词")
     pp.add_argument("name", help="项目名（如 dragon-inn）")
     pp.add_argument("--prompts", action="store_true", help="连每镜的场景/运动/音效一起打出来")
     pp.set_defaults(func=cmd_project_show)
 
     pp = project_sub.add_parser(
-        "assets", help="生成项目自带的资产底图（定妆照）")
+        "assets", parents=[common], help="生成项目自带的资产底图（定妆照）")
     pp.add_argument("name", help="项目名（如 cyberpunk-duel）")
     pp.add_argument("--only", help="只跑指定 id，逗号分隔（如 A6,A7）")
     pp.add_argument("--skip", help="跳过指定 id，逗号分隔")
     pp.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
     pp.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
-    pp.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交")
+    pp.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
     pp.set_defaults(func=cmd_project_assets)
 
-    pp = project_sub.add_parser("run", help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
+    pp = project_sub.add_parser(
+        "run", parents=[common],
+        help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
     pp.add_argument("name", help="项目名（如 dragon-inn）")
     pp.add_argument("--from", dest="start", type=int, default=1,
-                    help="从第几镜开始（1 起）。断点续跑用")
+                    help="从第几镜开始（1 起）。断点续跑用；越界直接报错")
     pp.add_argument("--limit", type=int, default=0,
-                    help="只跑前 N 镜。0=全部")
+                    help="最多跑几镜（在 --only/--skip 筛选之后）。0=全部")
+    pp.add_argument("--only", help="只跑指定镜 id，逗号分隔（如 S03,S05）")
+    pp.add_argument("--skip", help="跳过指定镜 id，逗号分隔")
+    pp.add_argument("--force", action="store_true",
+                    help="已有产物也重跑（改了提示词/返工时用；默认按输入指纹跳过）")
     pp.add_argument("--out", help="成片名前缀（默认用项目名）")
     pp.add_argument("--retries", type=int, default=3,
-                    help="单镜失败重试次数（重试前会清队列 + 卸显存）")
+                    help="单镜最多尝试几次（含第一次；重试前会清队列 + 卸显存）")
     pp.add_argument("--no-assemble", action="store_true", help="只出片段，不拼成片")
     pp.add_argument("--restart-each-shot", action="store_true",
                     help="每镜之前重启一次 ComfyUI。8GB 卡上实测："
                          "一个新实例的第一张图能成，之后必 OOM；"
                          "每镜多约 45 秒换稳定")
-    pp.add_argument("--dry-run", action="store_true", help="只打印每镜的提示词，不提交")
+    pp.add_argument("--dry-run", action="store_true",
+                    help="只打印每镜的提示词，不提交、不联网")
     pp.add_argument("--qa", action="store_true",
                     help="成片后跑量化验收（静帧级镜头/跨镜色调漂移）；"
                          "需要 numpy + Pillow，不达标时退出码为 1")

@@ -19,8 +19,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from h3 import project as project_mod  # noqa: E402
+from h3 import console, project as project_mod  # noqa: E402
 from h3 import qa as qa_mod  # noqa: E402
+
+console.configure_stdio()
 
 
 def main(argv: list[str] | None = None) -> int:

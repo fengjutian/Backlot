@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 from . import advice as advice_mod
-from . import graphs, history as history_mod, plan, prompts
+from . import graphs, history as history_mod, manifest, plan, prompts
 from .client import ComfyClient, ComfyError, image_size
 from .config import Settings
 
@@ -220,7 +220,10 @@ class _Stage:
     id_of: Callable[[object], str]
     dest_of: Callable[[object], Path]
     ref_ids_of: Callable[[object], Sequence[str]]
-    build: Callable[[object, Sequence[graphs.RefImage], ComfyClient], dict]
+    #: ``(item, refs, client, dry_run) -> 图``。dry-run 时**不许**上传任何东西。
+    build: Callable[[object, Sequence[graphs.RefImage], ComfyClient, bool], dict]
+    #: 这个产物的输入指纹。改提示词/种子/参考图内容/模型参数都会让它变。
+    key_of: Callable[[object], str]
     record: Callable[[Settings, object, JobResult], None]
     missing_hint: str = ""
     prereq_of: Callable[[object], Path | None] | None = None
@@ -238,19 +241,39 @@ def _run_stage(
     dry_run: bool,
     ref_max_side: int,
     log: Logger,
+    seed_bump: int = 0,
 ) -> BatchReport:
-    """跑一个阶段：断点跳过 → 前置检查 → 参考图 → 建图 → 提交 → 记账。"""
+    """跑一个阶段：断点跳过 → 前置检查 → 参考图 → 建图 → 提交 → 记账。
+
+    「跳过」不再只看文件在不在：比对 :mod:`h3.manifest` 里的输入指纹。
+    参数没变才跳；改过就重跑。旧产物没有指纹时按「跳过」处理（不白烧 GPU），
+    但会把这件事说出来，并提示用 ``--force``。
+    """
     settings.ensure_dirs()
     report = BatchReport(stage.title)
     for item in stage.items:
         ident = stage.id_of(item)
         dest = stage.dest_of(item)
-        if resume and dest.exists():
-            report.results.append(JobResult(ident, True, 0.0, dest, "已存在，跳过"))
-            log(f"  {ident} 已存在，跳过")
-            continue
+        key = stage.key_of(item)
 
-        if stage.prereq_of is not None:
+        if resume and dest.exists() and not dry_run:
+            state = manifest.state(dest.parent, dest.name, key)
+            if state == manifest.MATCH:
+                report.results.append(
+                    JobResult(ident, True, 0.0, dest, "已存在且参数一致，跳过")
+                )
+                log(f"  {ident} 已存在且参数一致，跳过")
+                continue
+            if state == manifest.UNKNOWN and not seed_bump:
+                report.results.append(
+                    JobResult(ident, True, 0.0, dest,
+                              "已存在（没有指纹记录），跳过；要重算加 --force")
+                )
+                log(f"  {ident} 已存在（没有指纹记录），跳过；要重算加 --force")
+                continue
+            log(f"  {ident} 参数已变，重跑")
+
+        if stage.prereq_of is not None and not dry_run:
             prereq = stage.prereq_of(item)
             if prereq is not None and not prereq.is_file():
                 report.results.append(JobResult(
@@ -263,6 +286,11 @@ def _run_stage(
 
         refs: list[graphs.RefImage] = []
         for ref_id in stage.ref_ids_of(item):
+            if dry_run:
+                # dry-run 不联网、不上传、也不要求前置产物已存在：
+                # 用占位文件名建图即可，图结构只依赖「这里有一张图」。
+                refs.append(graphs.RefImage(f"{ref_id}.png", label=ref_id))
+                continue
             src = settings.assets_dir / f"{ref_id}.png"
             if not src.is_file():
                 report.results.append(
@@ -272,7 +300,7 @@ def _run_stage(
                 return report
             refs.append(make_ref(client, src, ref_id, ref_max_side))
 
-        graph = stage.build(item, refs, client)
+        graph = stage.build(item, refs, client, dry_run)
 
         if dry_run:
             print(f"--- {ident} ---")
@@ -292,11 +320,27 @@ def _run_stage(
             )
         except ComfyError as exc:
             result = JobResult(ident, False, 0.0, None, str(exc)[:300])
+        if result.ok:
+            manifest.mark(dest.parent, dest.name, key)
         stage.record(settings, item, result)
         report.results.append(result)
         log("  " + result.summary())
 
     return report
+
+
+def ref_fingerprint(settings: Settings, ref_ids: Iterable[str]) -> list[dict[str, str]]:
+    """参考图指纹：按**内容**算，不按文件名。
+
+    接力帧、换过的定妆照都会让下一镜的指纹跟着变——这是想要的行为。
+    """
+    return [
+        {
+            "id": ref_id,
+            "sha256": manifest.file_digest(settings.assets_dir / f"{ref_id}.png"),
+        }
+        for ref_id in ref_ids
+    ]
 
 
 def _record_image(stage: str):
@@ -347,13 +391,25 @@ def run_assets(
     """
     items = _pick(plan.ASSETS if assets is None else assets,
                   only, skip, lambda a: a.id)
+
+    def key_of(asset: plan.Asset) -> str:
+        return manifest.fingerprint({
+            "stage": history_mod.STAGE_ASSETS,
+            "id": asset.id,
+            "prompt": asset_prompt(asset),
+            "width": asset.width,
+            "height": asset.height,
+            "seed": asset.seed + seed_bump,
+            "refs": ref_fingerprint(settings, asset.refs),
+        })
+
     stage = _Stage(
         title="资产底图",
         items=items,
         id_of=lambda asset: asset.id,
         dest_of=lambda asset: settings.assets_dir / f"{asset.id}.png",
         ref_ids_of=lambda asset: asset.refs,
-        build=lambda asset, refs, _client: graphs.build_image_graph(
+        build=lambda asset, refs, _client, _dry: graphs.build_image_graph(
             prompt=asset_prompt(asset),
             width=asset.width,
             height=asset.height,
@@ -361,13 +417,14 @@ def run_assets(
             filename_prefix=f"h3/assets/{asset.id}",
             refs=refs,
         ),
+        key_of=key_of,
         record=_record_image(history_mod.STAGE_ASSETS),
         missing_hint="先跑 `h3 gen assets`",
     )
     return _run_stage(
         client, settings, stage,
         resume=resume, dry_run=dry_run,
-        ref_max_side=ref_max_side, log=log,
+        ref_max_side=ref_max_side, log=log, seed_bump=seed_bump,
     )
 
 
@@ -390,13 +447,25 @@ def run_shots(
 ) -> BatchReport:
     """生成 S01–S09 共 10 张分镜图。"""
     items = _pick(plan.SHOTS, only, skip, lambda s: s.id)
+
+    def key_of(shot: plan.Shot) -> str:
+        return manifest.fingerprint({
+            "stage": history_mod.STAGE_SHOTS,
+            "id": shot.id,
+            "prompt": shot_prompt(shot),
+            "width": shot.width,
+            "height": shot.height,
+            "seed": shot.seed + seed_bump,
+            "refs": ref_fingerprint(settings, shot.refs),
+        })
+
     stage = _Stage(
         title="分镜图",
         items=items,
         id_of=lambda shot: shot.id,
         dest_of=lambda shot: settings.shots_dir / f"{shot.id}.png",
         ref_ids_of=lambda shot: shot.refs,
-        build=lambda shot, refs, _client: graphs.build_image_graph(
+        build=lambda shot, refs, _client, _dry: graphs.build_image_graph(
             prompt=shot_prompt(shot),
             width=shot.width,
             height=shot.height,
@@ -404,13 +473,14 @@ def run_shots(
             filename_prefix=f"h3/shots/{shot.id}",
             refs=refs,
         ),
+        key_of=key_of,
         record=_record_image(history_mod.STAGE_SHOTS),
         missing_hint="先跑 `h3 gen assets`",
     )
     return _run_stage(
         client, settings, stage,
         resume=resume, dry_run=dry_run,
-        ref_max_side=ref_max_side, log=log,
+        ref_max_side=ref_max_side, log=log, seed_bump=seed_bump,
     )
 
 
@@ -432,20 +502,28 @@ def run_videos(
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
     sigma_shift: bool = False,
+    turbo_low_vram: bool = False,
     log: Logger = _noop,
 ) -> BatchReport:
     """把 10 张分镜图转成 10 段带原生音效的视频。
 
     :param steps: 采样步数。要和 Turbo LoRA 配套（8 步 LoRA 配 8 步）。
+        命令行侧由 ``graphs.VIDEO_LORA_CHOICES`` 自动带出来，不手填。
     :param lora_name: Turbo LoRA 文件名；``None`` = 不挂 LoRA（基座跑 20 步）。
     :param attention: 注意力后端；``None`` = 用 ComfyUI 默认的 pytorch attention。
     :param sigma_shift: 是否显式接 ``MiniMaxH3SigmaShift``。
+    :param turbo_low_vram: ``MiniMaxH3TurboLoRA`` 的 ``low_vram`` 开关。
     """
     items = _pick(plan.SHOTS, only, skip, lambda s: s.id)
 
-    def build(shot: plan.Shot, _refs: Sequence[graphs.RefImage], client: ComfyClient) -> dict:
+    def build(
+        shot: plan.Shot,
+        _refs: Sequence[graphs.RefImage],
+        client: ComfyClient,
+        dry_run: bool,
+    ) -> dict:
         frame = settings.shots_dir / f"{shot.id}.png"
-        uploaded = client.upload_image(frame)
+        uploaded = f"{shot.id}.png" if dry_run else client.upload_image(frame)
         return graphs.build_video_graph(
             prompt=shot.video_prompt,
             width=plan.VIDEO_RES[0],
@@ -458,7 +536,25 @@ def run_videos(
             lora_name=lora_name,
             attention=attention,
             sigma_shift=sigma_shift,
+            turbo_low_vram=turbo_low_vram,
         )
+
+    def key_of(shot: plan.Shot) -> str:
+        return manifest.fingerprint({
+            "stage": history_mod.STAGE_VIDEO,
+            "id": shot.id,
+            "prompt": shot.video_prompt,
+            "width": plan.VIDEO_RES[0],
+            "height": plan.VIDEO_RES[1],
+            "frames": shot.frames,
+            "noise_seed": shot.video_seed + seed_bump,
+            "first_frame": manifest.file_digest(settings.shots_dir / f"{shot.id}.png"),
+            "steps": steps,
+            "lora": lora_name,
+            "attention": attention,
+            "sigma_shift": sigma_shift,
+            "turbo_low_vram": turbo_low_vram,
+        })
 
     stage = _Stage(
         title="分镜视频",
@@ -467,6 +563,7 @@ def run_videos(
         dest_of=lambda shot: settings.videos_dir / f"{shot.id}.mp4",
         ref_ids_of=lambda _shot: (),
         build=build,
+        key_of=key_of,
         record=_record_video,
         missing_hint="先跑 `h3 gen shots`",
         prereq_of=lambda shot: settings.shots_dir / f"{shot.id}.png",
@@ -475,5 +572,5 @@ def run_videos(
     return _run_stage(
         client, settings, stage,
         resume=resume, dry_run=dry_run,
-        ref_max_side=0, log=log,
+        ref_max_side=0, log=log, seed_bump=seed_bump,
     )

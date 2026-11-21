@@ -153,13 +153,17 @@ class ComfyClient:
         stats = self.system_stats()
         return stats.get("devices", [])
 
-    def vram_snapshot(self) -> tuple[int, int]:
-        """返回 ``(已用, 总量)`` 字节；取不到就返回 (0, 0)。"""
+    def vram_snapshot(self, stats: Mapping[str, Any] | None = None) -> tuple[int, int]:
+        """返回 ``(已用, 总量)`` 字节；取不到就返回 (0, 0)。
+
+        :param stats: 已经取到的 ``/system_stats`` 结果。传进来就不再多打一次
+            请求——健康检查每 5 秒一次，一次一请求和一次两请求差一倍。
+        """
         try:
-            devs = self.device_info()
+            devices = (stats if stats is not None else self.system_stats()).get("devices", [])
         except ComfyError:
             return (0, 0)
-        for dev in devs:
+        for dev in devices:
             total = dev.get("vram_total") or 0
             free = dev.get("vram_free") or 0
             if total:

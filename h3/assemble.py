@@ -394,6 +394,31 @@ def build_crop_filter(
 # --------------------------------------------------------------------------
 
 
+def _escape_filter_text(text: str) -> str:
+    """转义 ffmpeg 滤镜参数里的特殊字符。
+
+    ``drawtext`` 的 ``text=`` 是一个滤镜选项，里面的 ``'`` 会提前结束引号、
+    ``:`` 会被当成分隔符、``%`` 在默认 expansion 下会被当成变量前缀。
+    片名是用户输入的（``--title "空山:剑影"`` 这种很自然），不转义就会
+    让整条滤镜串解析失败。
+    """
+    return (
+        text.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace(":", "\\:")
+        .replace("%", "\\%")
+    )
+
+
+def _escape_fontfile(path: str) -> str:
+    """字体路径转义。
+
+    统一成正斜杠（Windows 反斜杠在滤镜串里还有转义含义），
+    再把盘符里的 ``:`` 转义掉。
+    """
+    return Path(path).as_posix().replace("'", "\\'").replace(":", "\\:")
+
+
 def build_trim_cmd(
     *,
     ffmpeg: str,
@@ -410,7 +435,9 @@ def build_trim_cmd(
     :param crop: 可选的 ffmpeg 滤镜串（例如 ``crop=1204:512:6:0``）。
         非空时会插一个 ``-vf``。
     :param audio_gain_db: 音频增益（dB）。非 0 时插一个 ``-af volume=``。
-    :param head_freeze: 开头定格秒数。非 0 时用 ``tpad`` 把**第一帧**克隆一段。
+    :param head_freeze: 开头定格秒数。非 0 时用 ``tpad`` 把**第一帧**克隆一段，
+        同时给音频加等长的 ``adelay``——不然冻结的只是画面，声音会提前跑，
+        形成 A/V 偏移。
     """
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
     if has_audio_stream:
@@ -433,8 +460,15 @@ def build_trim_cmd(
         filters.append(f"tpad=start_mode=clone:start_duration={head_freeze:.3f}")
     if filters:
         cmd += ["-vf", ",".join(filters)]
+    audio_filters: list[str] = []
+    if head_freeze > 0:
+        # 和 tpad 对齐：画面推迟多久，声音就补多久静音。
+        delay_ms = int(round(head_freeze * 1000))
+        audio_filters.append(f"adelay=delays={delay_ms}:all=1")
     if abs(audio_gain_db) > 1e-6:
-        cmd += ["-af", f"volume={audio_gain_db:.2f}dB"]
+        audio_filters.append(f"volume={audio_gain_db:.2f}dB")
+    if audio_filters:
+        cmd += ["-af", ",".join(audio_filters)]
     cmd += ENCODER_ARGS
     cmd += ["-movflags", "+faststart", str(dest)]
     return cmd
@@ -466,9 +500,14 @@ def build_fade_cmd(
 
     video_filters = []
     if title and title_font:
-        # 片名竖排在左上角留白处
+        # 片名竖排在左上角留白处。片名和字体路径都要转义：
+        # `--title "空山:剑影"` 里的冒号不转义会把滤镜串截断。
+        #
+        # ``expansion=none`` 必须排在 ``text=`` **前面**：滤镜选项按顺序生效，
+        # 排在后面时文本里的 ``%`` 会先被当成展开变量，报 "Stray %"。
         video_filters.append(
-            f"drawtext=fontfile='{title_font}':text='{title}':"
+            f"drawtext=fontfile='{_escape_fontfile(title_font)}':"
+            f"expansion=none:text='{_escape_filter_text(title)}':"
             f"x=w*0.06:y=h*0.10:fontsize=h*0.085:fontcolor=black@0.82:"
             f"line_spacing=h*0.12"
         )

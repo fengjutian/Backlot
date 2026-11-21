@@ -233,6 +233,17 @@ def test_trim_cmd_without_head_freeze_has_no_tpad(tmp_path: Path):
     assert "-vf" not in cmd or "tpad" not in cmd[cmd.index("-vf") + 1]
 
 
+def test_trim_cmd_head_freeze_delays_audio_too(tmp_path: Path):
+    """定格只推迟画面不推迟声音 = A/V 偏移；必须有等长的 adelay。"""
+    cmd = assemble.build_trim_cmd(
+        ffmpeg="ffmpeg", src=tmp_path / "a.mp4", dest=tmp_path / "b.mp4",
+        duration=2.5, has_audio_stream=True, head_freeze=0.6, audio_gain_db=3.0,
+    )
+    af = cmd[cmd.index("-af") + 1]
+    assert "adelay=delays=600:all=1" in af
+    assert af.index("adelay") < af.index("volume")
+
+
 def test_trim_cmd_combines_crop_and_head_freeze(tmp_path: Path):
     """裁切和定格要在同一条 -vf 链上，顺序是「先裁后垫」。"""
     cmd = assemble.build_trim_cmd(
@@ -274,6 +285,23 @@ def test_fade_cmd_limiter_can_be_disabled():
         total_duration=20.0, fade_in=0.5, fade_out=0.5, limiter="",
     )
     assert "alimiter" not in cmd[cmd.index("-af") + 1]
+
+
+def test_fade_cmd_escapes_title_and_font_path():
+    """片名里的 ``:`` / ``%`` / ``'`` 和 Windows 字体路径都不能截断滤镜串。"""
+    cmd = assemble.build_fade_cmd(
+        ffmpeg="ffmpeg", src=Path("m.mp4"), dest=Path("o.mp4"),
+        total_duration=20.0, fade_in=0.5, fade_out=0.5,
+        title="空山:剑影 50% 'x'",
+        title_font=r"C:\Windows\Fonts\msyh.ttc",
+    )
+    vf = cmd[cmd.index("-vf") + 1]
+    assert "expansion=none" in vf
+    assert vf.index("expansion=none") < vf.index(":text="), (
+        "expansion=none 必须排在 text= 前面，否则文本里的 % 会被当成展开变量"
+    )
+    assert r"空山\:剑影 50\% \'x\'" in vf
+    assert r"C\:/Windows/Fonts/msyh.ttc" in vf
 
 
 # --------------------------------------------------------------------------

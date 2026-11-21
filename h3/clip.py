@@ -44,7 +44,7 @@ from typing import Sequence
 
 from . import assemble as assemble_mod
 from . import degrade as degrade_mod
-from . import graphs, history as history_mod, prompts
+from . import graphs, history as history_mod, manifest, prompts
 from .client import ComfyClient, ComfyError
 from .config import Settings
 from .runner import make_ref, run_graph
@@ -300,12 +300,14 @@ def run_clip(
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
     sigma_shift: bool = False,
+    turbo_low_vram: bool = False,
     skip_image: bool = False,
     dry_run: bool = False,
     normalize_lufs: float = 0.0,
     ref_max_side: int | None = None,
     allow_shorter: bool = False,
     degrade: bool = True,
+    skip_existing: bool = False,
     log=lambda _s: None,
 ) -> ClipResult:
     """跑一个 clip：首帧图 → 图生视频。
@@ -321,6 +323,9 @@ def run_clip(
         减帧会改变成片时长，只有调用方自己掌管时长时（``h3 clip`` / ``h3 story``）
         才该打开；项目模式的时轴是写死的，永远传 ``False``。
     :param degrade: 关掉阶梯降级（测试和排障用）。关掉后显存不足直接失败。
+    :param skip_existing: 已有视频且**输入指纹一致**时直接复用，不重烧 GPU。
+        ``h3 story`` 用它做断点续跑：8 镜跑到第 7 镜失败，重跑只补最后一镜。
+        ``h3 clip`` 默认关着——探索阶段同名覆盖是预期行为。
     """
     if (frames - 5) % 17 != 0:
         raise ValueError(
@@ -350,6 +355,45 @@ def run_clip(
 
     image_path = clips_dir / f"{name}.png"
     video_path = clips_dir / f"{name}.mp4"
+
+    #: 这次产物的输入指纹。参数没变才允许复用（``skip_existing``）。
+    key = manifest.fingerprint({
+        "kind": "clip",
+        "image_prompt": texts.image,
+        "video_prompt": texts.video,
+        "width": width,
+        "height": height,
+        "frames": frames,
+        "seed": seed,
+        "steps": steps,
+        "lora": lora_name,
+        "attention": attention,
+        "sigma_shift": sigma_shift,
+        "turbo_low_vram": turbo_low_vram,
+        # --skip-image 时视频的输入是磁盘上那张图，它的内容也算输入。
+        "image": manifest.file_digest(image_path) if skip_image else "",
+        "refs": [(Path(p).name, manifest.file_digest(p)) for p in refs],
+    })
+
+    if (skip_existing and not dry_run and video_path.is_file()
+            and video_path.stat().st_size > 1000):
+        state = manifest.state(clips_dir, video_path.name, key)
+        if state in (manifest.MATCH, manifest.UNKNOWN):
+            detail = (
+                "已存在且参数一致，跳过" if state == manifest.MATCH
+                else "已存在（没有指纹记录），跳过"
+            )
+            log(f"  {detail}")
+            return ClipResult(
+                name=name,
+                image=image_path if image_path.is_file() else None,
+                video=video_path,
+                seconds=0.0,
+                ok=True,
+                detail=detail,
+                prompts=texts,
+                frames=frames,
+            )
 
     #: 实际生效的参数——降级会改它们。成功时要按**实际值**记进历史，
     #: 否则下次预测会拿降级后的耗时去套原始参数，越预测越乐观。
@@ -394,7 +438,13 @@ def run_clip(
                 height=used_height,
                 seed=seed,
                 filename_prefix=f"h3/clip/{name}",
-                refs=_upload_refs(client, refs, used_ref_side),
+                # dry-run **不上传**参考图：本来就不提交，没必要碰 ComfyUI。
+                refs=(
+                    [graphs.RefImage(f"P{index}.png", label=f"P{index}")
+                     for index in range(1, len(refs) + 1)]
+                    if dry_run
+                    else _upload_refs(client, refs, used_ref_side)
+                ),
             )
             if dry_run:
                 print("--- 首帧图 API 图 ---")
@@ -478,6 +528,7 @@ def run_clip(
             lora_name=lora_name,
             attention=attention,
             sigma_shift=sigma_shift,
+            turbo_low_vram=turbo_low_vram,
         )
         if dry_run:
             print("--- 视频 API 图 ---")
@@ -519,6 +570,10 @@ def run_clip(
             return _fail(detail, image=image_path)
 
         if result.ok:
+            # 记下**请求参数**的指纹：下次同样的命令可以跳过。
+            # 降级过的这一次也记请求参数——同一个命令重跑通常还是同样的显存条件；
+            # 想要一次干净的重拍，删掉产物或换个名字即可。
+            manifest.mark(clips_dir, video_path.name, key)
             history_mod.record(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", result.seconds,
                 ok=True, frames=used_frames,
