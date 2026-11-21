@@ -26,15 +26,19 @@ ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "03_创作方案与提示词全表.md"
 
 
-def _load_sync_module():
-    """把 `scripts/sync_docs_prompts.py` 当模块加载（它不是包的一部分）。"""
-    path = ROOT / "scripts" / "sync_docs_prompts.py"
-    spec = importlib.util.spec_from_file_location("sync_docs_prompts", path)
+def _load_script(name: str):
+    """把 ``scripts/<name>.py`` 当模块加载（它们不是包的一部分）。"""
+    path = ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _load_sync_module():
+    return _load_script("sync_docs_prompts")
 
 
 sync = _load_sync_module()
@@ -110,3 +114,19 @@ def test_s02_has_positive_people_count_constraint():
     text = prompts.substitute_pictures(plan.SHOT_BY_ID["S02"].prompt, 2)
     assert "exactly one person in the frame" in text
     assert "no " not in text.lower() and " not " not in text.lower()
+
+
+def test_readme_test_count_matches_suite():
+    """README 里的测试数量必须是**当前套件**的实际数量。
+
+    这个数字已经漂移过两次（338 / 479，实际早已过 500）。
+    手写数字天生会烂，所以这里在运行时收集一遍再比；
+    修复用 ``python scripts/sync_test_count.py``。
+    """
+    sync = _load_script("sync_test_count")
+    count = sync.collect_count()
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert sync.counts_in(text) == [count, count, count], (
+        f"README 的测试数量与现实不符（实际 {count} 项）；"
+        "运行 python scripts/sync_test_count.py 修复"
+    )

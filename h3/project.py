@@ -57,6 +57,7 @@ from pathlib import Path
 
 from . import prompts as prompts_mod
 from .assets import Asset
+from .media import MediaSpec
 
 #: 项目文件所在目录
 PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
@@ -78,9 +79,12 @@ def valid_frames(frames: int) -> bool:
     return frames >= FRAME_GRID_BASE and (frames - FRAME_GRID_BASE) % FRAME_GRID_STEP == 0
 
 
-@dataclass(frozen=True)
-class ProjectShot:
+@dataclass(frozen=True, kw_only=True)
+class ProjectShot(MediaSpec):
     """项目里的一个镜头。
+
+    ``id / title / width / height / seed / refs / style / note`` 继承自
+    :class:`h3.media.MediaSpec`——和资产底图共用同一套「画面规格」定义。
 
     :param core: 场景描述（**不要写否定词**）。
     :param motion: 运动描述。追加在视频段，首帧图不追加。
@@ -93,20 +97,15 @@ class ProjectShot:
         ``{P1}`` **不会**被替换成 ``<Picture 1>``，要自己写。
     """
 
-    id: str
-    title: str
     core: str
     frames: int = 39
     width: int = 2048
     height: int = 864
+    seed: int | None = None
     motion: str = ""
     sound: str = ""
     music: str = ""
-    seed: int | None = None
-    refs: tuple[str, ...] = ()
-    style: str | None = None
     video_prompt: str | None = None
-    note: str = ""
 
     def __post_init__(self) -> None:
         if not valid_frames(self.frames):

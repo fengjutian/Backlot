@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from h3 import cli, clip as clip_mod, graphs, plan, prompts
+from h3 import cli, clip as clip_mod, prompts
 from h3.config import GIB, MODELS, MODEL_BY_KEY, TOTAL_MODEL_BYTES
 
 ROOT = Path(__file__).resolve().parent.parent

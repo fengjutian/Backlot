@@ -210,7 +210,6 @@ def test_valid_frame_grid(frames):
 @pytest.mark.parametrize("frames", [6, 40, 60, 74, 100])
 def test_invalid_frame_grid_rejected(frames):
     """越界的帧数必须**早**失败，不要提交到 ComfyUI 才发现。"""
-    from h3 import plan, runner
 
     class _FakeClient:
         def upload_image(self, _p):

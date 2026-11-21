@@ -396,7 +396,7 @@ def check_ffmpeg(report: DoctorReport) -> None:
 
     try:
         exe = assemble.find_ffmpeg()
-    except assemble.FfmpegError as exc:
+    except assemble.FfmpegError:
         report.add(
             "ffmpeg", FAIL, "未安装（合成阶段必需）",
             "winget install --id Gyan.FFmpeg -e --accept-package-agreements "
@@ -435,7 +435,7 @@ def check_server(report: DoctorReport, settings: Settings) -> None:
     client = ComfyClient(settings.server)
     try:
         stats = client.system_stats()
-    except ComfyError as exc:
+    except ComfyError:
         report.add(
             "ComfyUI 服务", WARN, f"连不上 {settings.server}",
             "先启动 ComfyUI（python main.py --preview-method none "

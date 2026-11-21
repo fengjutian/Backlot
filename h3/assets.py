@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .media import MediaSpec
 
-@dataclass(frozen=True)
-class Asset:
+
+@dataclass(frozen=True, kw_only=True)
+class Asset(MediaSpec):
     """一张「剧组资产底图」。出好之后被分镜当作参考图锁死角色与场景。
 
     :param id: 资产 id（``"A1"``）。产物落在 ``work/assets/<id>.png``。
@@ -39,13 +41,7 @@ class Asset:
         A6/A7 用的。
     """
 
-    id: str
-    title: str
-    width: int
-    height: int
+    #: 资产图必须有确定的种子（要能复现）。
     seed: int
     prompt: str
-    refs: tuple[str, ...] = ()
     anamorphic: bool = False
-    note: str = ""
-    style: str | None = None

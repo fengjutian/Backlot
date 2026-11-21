@@ -15,13 +15,42 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_ROOT.parent
+
+
+def styles_dir() -> Path:
+    """风格底座目录。按「用户覆盖 → 仓库 → 包内 → 安装前缀」的顺序找。
+
+    ``pip install .`` 之后仓库根目录不存在，wheel 里的 ``styles/*.txt``
+    会落到 ``sys.prefix/share/h3/styles``（见 pyproject 的 ``data-files``）；
+    开发时则直接用仓库根目录的 ``styles/``，改完立刻生效。
+    也支持 ``H3_STYLES_DIR`` 显式指定（部署时把底座放别处）。
+    """
+    override = os.environ.get("H3_STYLES_DIR")
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override).expanduser())
+    candidates += [
+        PROJECT_ROOT / "styles",          # git 仓库 / 可编辑安装
+        PACKAGE_ROOT / "styles",          # 把底座打进包内时
+        Path(sys.prefix) / "share" / "h3" / "styles",  # wheel data-files
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
+
 
 #: 风格底座文件目录（``styles/<name>.txt``）。
 #:
 #: 底座**逐字复用**，所以想换个题材就复制一份改，改完存成新文件，
 #: 同一批产物全部指向这一个文件 —— 底座一改全片的调子就跟着变。
-STYLES_DIR = Path(__file__).resolve().parent.parent / "styles"
+STYLES_DIR = styles_dir()
 
 # --------------------------------------------------------------------------
 # 风格底座（Style Bible）
@@ -124,7 +153,7 @@ def resolve_style(name: str | None) -> str | None:
 
     path = Path(name)
     if not path.is_absolute() and not path.exists():
-        candidate = STYLES_DIR / f"{name}.txt"
+        candidate = styles_dir() / f"{name}.txt"
         if candidate.exists():
             path = candidate
         else:

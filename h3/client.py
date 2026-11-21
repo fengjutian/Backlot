@@ -90,6 +90,10 @@ class ComfyClient:
         self.server = server.rstrip("/")
         self.timeout = timeout
         self.client_id = str(uuid.uuid4())
+        #: ``class_type -> /object_info/<class>`` 的缓存。
+        #: 一张图通常 8~17 个节点，一次跑批里反复提交的是同一批节点定义，
+        #: 每张图都重新拉一遍纯属浪费（还不小）。
+        self._schema_cache: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     # 底层
@@ -167,6 +171,35 @@ class ComfyClient:
         path = f"/object_info/{class_type}" if class_type else "/object_info"
         return self._get_json(path)
 
+    def node_schema(self, class_type: str) -> dict[str, Any]:
+        """单个节点的定义（带缓存）。
+
+        ComfyUI 的 ``/object_info/<class>`` 返回 ``{class: spec}``（也可能直接是
+        ``spec``，不同版本略有差异），这里统一取成 ``spec``。
+        """
+        if class_type not in self._schema_cache:
+            payload = self._get_json(f"/object_info/{class_type}")
+            spec: Any = {}
+            if isinstance(payload, dict):
+                spec = payload.get(class_type, payload)
+            self._schema_cache[class_type] = spec if isinstance(spec, dict) else {}
+        return self._schema_cache[class_type]
+
+    def graph_problems(self, graph: Mapping[str, Any]) -> list[str]:
+        """用 ``/object_info`` 校验一张 API 图，返回问题列表（空 = 通过）。
+
+        只拉图里实际用到的 class，并按 class 缓存——一次跑批里
+        反复提交的是同一批节点定义。
+        """
+        from . import graphs
+
+        schemas: dict[str, dict[str, Any]] = {}
+        for node in graph.values():
+            class_type = node.get("class_type")
+            if isinstance(class_type, str) and class_type not in schemas:
+                schemas[class_type] = self.node_schema(class_type)
+        return graphs.validate_graph(graph, schemas)
+
     def upload_image(self, path: Path | str, subfolder: str = "", overwrite: bool = True) -> str:
         """上传一张图到 ComfyUI 的 ``input/``，返回可用于 ``LoadImage`` 的文件名。
 
@@ -217,8 +250,23 @@ class ComfyClient:
         sub = payload.get("subfolder") or subfolder
         return f"{sub}/{name}" if sub else name
 
-    def queue_prompt(self, graph: Mapping[str, Any]) -> str:
-        """提交 API 图，返回 prompt_id。"""
+    def queue_prompt(self, graph: Mapping[str, Any], *, validate: bool = True) -> str:
+        """提交 API 图，返回 prompt_id。
+
+        :param validate: 提交前用 ``/object_info`` 逐节点核对键名（默认开）。
+            这是**本地拦截**：ComfyUI 升级导致节点键名/枚举漂移时，
+            错误会在这里被说清楚，而不是变成一句 ``node_errors: {...}``。
+            关掉只用于排障。
+        """
+        if validate:
+            problems = self.graph_problems(graph)
+            if problems:
+                raise ComfyError(
+                    "API 图没有通过本地校验（还没提交给 ComfyUI）：\n  - "
+                    + "\n  - ".join(problems)
+                    + "\n\n对着 `python -m h3 dump-graph` 的输出核对键名；"
+                    "确认是 ComfyUI 版本漂移的话，先看 docs/02 的键名表。"
+                )
         payload = {"prompt": dict(graph), "client_id": self.client_id}
         result = self._post_json("/prompt", payload)
         if "error" in result:

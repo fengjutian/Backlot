@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import secrets
 import shutil
 import threading
 import time
@@ -35,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import clip as clip_mod
@@ -46,6 +47,17 @@ from ..config import Settings
 
 #: 静态资源目录（输入页）
 STATIC_DIR = Path(__file__).parent / "static"
+
+#: 参考图上传上限。输入页只收定妆照/场景图，20 MiB 已经非常宽松；
+#: 不设上限的话一个 ``--host 0.0.0.0`` 就能被拿来打内存。
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+def _bearer(header: str | None) -> str:
+    """从 ``Authorization: Bearer xxx`` 里取 token。"""
+    if header and header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return ""
 
 #: 允许的帧数：H3 只吃 17k+5 网格
 VALID_FRAMES = (5, 22, 39, 56, 73, 90, 107)
@@ -393,11 +405,18 @@ class JobManager:
             job.seconds = time.time() - started
 
     def _resolve_ref(self, raw: str) -> Path:
-        """参考图路径：绝对路径原样用，相对路径按 work 目录解析。"""
+        """参考图路径：只允许 ``work/`` 目录内（相对路径按 work 解析）。
+
+        以前绝对路径原样放行——本地服务问题不大，但一旦 ``--host 0.0.0.0``
+        就是一个「把任意本地文件喂给 ComfyUI」的读取口子。参考图本来就该
+        是上传产物或资产图，没必要越出 work。
+        """
         p = Path(raw)
-        if p.is_absolute():
-            return p
-        return (self.settings.work_dir / p).resolve()
+        root = self.settings.work_dir.resolve()
+        target = p.resolve() if p.is_absolute() else (root / p).resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(400, "参考图必须位于 work 目录内")
+        return target
 
     def shutdown(self) -> None:
         """关掉线程池（应用退出时调用）。"""
@@ -409,8 +428,14 @@ class JobManager:
 # --------------------------------------------------------------------------
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """构造 FastAPI 应用。"""
+def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
+    """构造 FastAPI 应用。
+
+    :param token: 非空时启用访问控制：请求必须带 ``X-H3-Token`` 头、
+        ``Authorization: Bearer``、``?token=`` 或同名 cookie。
+        浏览器第一次用 ``http://127.0.0.1:8080/?token=…`` 打开即可，
+        服务端会种一个 HttpOnly cookie，页面里的 fetch 不用改。
+    """
     settings = settings or Settings()
     settings.ensure_dirs()
 
@@ -429,6 +454,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.jobs = manager
+
+    # -- 访问控制（可选）------------------------------------------------
+    if token:
+        @app.middleware("http")
+        async def require_token(request, call_next):
+            supplied = (
+                request.headers.get("X-H3-Token")
+                or _bearer(request.headers.get("Authorization"))
+                or request.query_params.get("token")
+                or request.cookies.get("h3_token")
+                or ""
+            )
+            if not supplied or not secrets.compare_digest(
+                supplied.encode("utf-8"), token.encode("utf-8")
+            ):
+                return JSONResponse(
+                    {"detail": "需要访问 token：用 /?token=… 打开，或带 X-H3-Token 头"},
+                    status_code=401,
+                )
+            response = await call_next(request)
+            if request.query_params.get("token") == token:
+                response.set_cookie("h3_token", token, httponly=True, samesite="lax")
+            return response
 
     # -- 页面 ----------------------------------------------------------
 
@@ -495,9 +543,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / f"{uuid.uuid4().hex[:10]}{suffix}"
 
-        data = await file.read()
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
         if not data:
             raise HTTPException(400, "文件是空的")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                413, f"参考图太大（上限 {MAX_UPLOAD_BYTES // 1024 // 1024} MiB）"
+            )
         target.write_bytes(data)
         return {
             "path": str(target.relative_to(settings.work_dir)),

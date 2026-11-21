@@ -23,9 +23,35 @@ dev = ["pytest>=8.0"]
 h3 = "h3.cli:main"
 
 [tool.setuptools]
-packages = ["h3", "h3.projects"]
+packages = ["h3", "h3.projects", "h3.web"]
+
+#: 输入页是单文件 HTML，必须跟着 h3.web 一起装走。
+[tool.setuptools.package-data]
+"h3.web" = ["static/*.html"]
+
+#: 风格底座是用户要改的内容，保留在仓库根的 styles/；打包时落到
+#: <prefix>/share/h3/styles，由 h3.prompts.styles_dir() 在安装环境下找到。
+[tool.setuptools.data-files]
+"share/h3/styles" = ["styles/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+# 只开「会抓 bug」的规则，不跟风格较劲：
+# E4/E7/E9 = 语法与导入错误，F = pyflakes，B = bugbear。
+# 行宽、引号这类纯风格项不在此列——这个仓库的中文注释本来就长。
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = [".git", ".venv", "build", "dist", "work", "docs"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
+# FastAPI 的 File(...) 默认值是框架惯用法，不是可变默认参数 bug。
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# scripts/ 下的独立脚本要先 sys.path.insert 再 import h3，E402 是刻意为之。
+"scripts/*.py" = ["E402"]

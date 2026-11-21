@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: py${{ matrix.python-version }}
+    # 这个项目是 Windows 优先的（控制台代码页、taskkill/netstat、C:\ 路径），
+    # 在 windows-latest 上跑才代表真实运行环境。
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: 安装测试依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest ruff fastapi uvicorn python-multipart httpx
+
+      - name: Lint（只开会抓 bug 的规则）
+        run: python -m ruff check h3 tests scripts
+
+      - name: 回归测试
+        run: python -m pytest tests -q
+
+      - name: docs/03 提示词与 plan.py 同步
+        run: python scripts/sync_docs_prompts.py --check
+
+      - name: README 测试数量与实际套件一致
+        run: python scripts/sync_test_count.py --check

@@ -425,6 +425,7 @@ def run_clip(
                     settings, history_mod.KIND_IMAGE, f"clip/{name}", elapsed,
                     ok=True, width=used_width, height=used_height,
                     refs=len(refs), vram_mib=vram_mib,
+                    stage=history_mod.STAGE_FIRST_FRAME,
                 )
                 log(f"  首帧图完成（{elapsed:.1f}s）")
                 break
@@ -440,6 +441,7 @@ def run_clip(
                     settings, history_mod.KIND_IMAGE, f"clip/{name}", 0.0,
                     ok=False, width=used_width, height=used_height,
                     refs=len(refs), vram_mib=vram_mib,
+                    stage=history_mod.STAGE_FIRST_FRAME,
                 )
                 return _fail(detail)
     elif not image_path.exists():
@@ -512,6 +514,7 @@ def run_clip(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
                 ok=False, frames=used_frames,
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                stage=history_mod.STAGE_VIDEO,
             )
             return _fail(detail, image=image_path)
 
@@ -521,6 +524,7 @@ def run_clip(
                 ok=True, frames=used_frames,
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
                 vram_mib=result.vram_peak_mib,
+                stage=history_mod.STAGE_VIDEO,
             )
             break
         if position == len(video_steps) - 1 or not degrade_mod.is_oom(result.message):
@@ -528,6 +532,7 @@ def run_clip(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
                 ok=False, frames=used_frames,
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                stage=history_mod.STAGE_VIDEO,
             )
             return _fail(result.message, image=image_path)
 

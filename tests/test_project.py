@@ -108,6 +108,13 @@ def test_resolve_style_by_name_in_styles_dir():
     assert "Peking opera" not in text
 
 
+def test_styles_dir_can_be_overridden_for_installed_layout(monkeypatch, tmp_path):
+    """装成 wheel 后底座在 <prefix>/share/h3/styles；H3_STYLES_DIR 也能显式覆盖。"""
+    (tmp_path / "custom.txt").write_text("CUSTOM BASE", encoding="utf-8")
+    monkeypatch.setenv("H3_STYLES_DIR", str(tmp_path))
+    assert prompts.resolve_style("custom") == "CUSTOM BASE"
+
+
 def test_resolve_style_by_path(tmp_path):
     path = tmp_path / "base.txt"
     path.write_text("A very distinctive style bible.\n", encoding="utf-8")
@@ -181,7 +188,7 @@ def test_project_duration_and_timeline(dragon):
     timeline = dragon.timeline()
     assert len(timeline) == len(dragon.shots)
     assert timeline[0][0] == 0.0
-    for (s0, e0, shot), (s1, _e1, _n) in zip(timeline, timeline[1:]):
+    for (s0, e0, shot), (s1, _e1, _n) in zip(timeline, timeline[1:], strict=False):
         assert e0 == pytest.approx(s1, abs=0.001)
         assert e0 - s0 == pytest.approx(shot.duration, abs=0.001)
 
@@ -406,6 +413,20 @@ def test_shot_image_prompt_reuses_bible_verbatim(dragon):
 # --------------------------------------------------------------------------
 
 
+def test_project_shot_and_asset_share_media_spec():
+    """资产和镜头共用同一套「画面规格」字段，别再各写一遍。"""
+    import dataclasses
+
+    from h3 import plan
+    from h3.media import MediaSpec
+
+    assert issubclass(plan.Asset, MediaSpec)
+    assert issubclass(project.ProjectShot, MediaSpec)
+    names = {field.name for field in dataclasses.fields(MediaSpec)}
+    for field_name in ("id", "title", "width", "height", "seed", "refs", "style", "note"):
+        assert field_name in names
+
+
 def test_cli_project_parser_has_list_show_run():
     from h3 import cli
 
@@ -555,3 +576,177 @@ def test_cli_project_assets_dry_run(capsys, monkeypatch):
     assert "A6" in out
     assert "A7" in out
     assert "cyberpunk-blade-runner" in out
+
+
+# --------------------------------------------------------------------------
+# 运行器：分段跑不许覆盖成片
+# --------------------------------------------------------------------------
+
+
+def _three_shot_project():
+    """一个不依赖真实资产的 3 镜项目（测试运行器用）。"""
+    shots = tuple(
+        project.ProjectShot(id=f"S{i:02d}", title=f"镜 {i}", core=f"a scene {i}", frames=39)
+        for i in (1, 2, 3)
+    )
+    return project.Project(name="fake", title="Fake", shots=shots)
+
+
+@pytest.fixture
+def run_env(monkeypatch, tmp_path):
+    """把 run_project 的外设全部换成假的：ComfyUI、ffmpeg、拼接、响度。"""
+    from types import SimpleNamespace
+
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path / "work", comfy_root=tmp_path / "comfy")
+    concat_calls: list[tuple[list[Path], Path]] = []
+    logs: list[str] = []
+    fail_ids: set[str] = set()
+
+    def fake_run_clip(client, s, *, core, name, frames, **kwargs):
+        if any(name.endswith(f"-{sid}") for sid in fail_ids):
+            return SimpleNamespace(ok=False, detail="boom", image=None, video=None)
+        video = s.clips_dir / f"{name}.mp4"
+        image = s.clips_dir / f"{name}.png"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"x" * 2048)
+        image.write_bytes(b"x" * 2048)
+        return SimpleNamespace(ok=True, detail="", image=image, video=video)
+
+    def fake_concat(videos, dest, **kwargs):
+        concat_calls.append((list(videos), Path(dest)))
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(b"film")
+        return Path(dest)
+
+    monkeypatch.setattr(project_runner, "clear_queue", lambda *a, **k: 0)
+    monkeypatch.setattr(project_runner, "wait_ready", lambda *a, **k: True)
+    monkeypatch.setattr(project_runner, "_pull_relay", lambda *a, **k: None)
+    monkeypatch.setattr(project_runner.clip_mod, "run_clip", fake_run_clip)
+    monkeypatch.setattr(project_runner.assemble_mod, "find_ffmpeg", lambda *a, **k: "ffmpeg")
+    monkeypatch.setattr(project_runner.assemble_mod, "measure_loudness", lambda *a, **k: -20.0)
+    monkeypatch.setattr(project_runner.clip_mod, "normalize_audio", lambda *a, **k: 0.0)
+
+    from h3 import storyboard
+
+    monkeypatch.setattr(storyboard, "concat_scenes", fake_concat)
+
+    return {
+        "settings": settings,
+        "concat_calls": concat_calls,
+        "logs": logs,
+        "fail_ids": fail_ids,
+    }
+
+
+def test_partial_run_never_overwrites_the_film(run_env):
+    """``--from/--limit`` 分段跑只出片段，**不许**写 ``<prefix>.mp4``。
+
+    这是真踩过的坑：分段跑把本次窗口内的几镜拼到成片同名路径，
+    一次续跑就把 12 镜成片覆盖成 4 镜残片。
+    """
+    env = run_env
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        start=2, limit=1, log=env["logs"].append,
+    )
+
+    assert [s.id for s in result.shots if s.ok] == ["S02"]
+    assert env["concat_calls"] == []
+    assert result.video is None
+    assert any("不拼接成片" in line for line in env["logs"])
+
+
+def test_full_run_still_assembles(run_env):
+    """全量跑照旧拼接——护栏不能把正常路径也挡掉。"""
+    env = run_env
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), log=env["logs"].append,
+    )
+
+    assert len(env["concat_calls"]) == 1
+    videos, dest = env["concat_calls"][0]
+    assert [Path(v).name for v in videos] == ["fake-S01.mp4", "fake-S02.mp4", "fake-S03.mp4"]
+    assert dest == env["settings"].clips_dir / "fake.mp4"
+    assert result.video == dest
+
+
+def test_full_run_with_a_failed_shot_does_not_assemble(run_env):
+    """全量跑但有一镜失败：仍然不成片（残片没有意义）。"""
+    env = run_env
+    env["fail_ids"].add("S02")
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        retries=1, log=env["logs"].append,
+    )
+
+    assert env["concat_calls"] == []
+    assert result.video is None
+    assert [s.id for s in result.failed] == ["S02"]
+
+
+def test_shot_failure_is_retried_then_succeeds(run_env, monkeypatch):
+    """OOM 是随机的：同一镜第一次失败、清队列卸显存后重试应当继续。"""
+    from types import SimpleNamespace
+
+    env = run_env
+    monkeypatch.setattr(project_runner.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(project_runner, "release_vram", lambda *a, **k: None)
+
+    attempts = {"n": 0}
+    fallback = project_runner.clip_mod.run_clip
+
+    def flaky(client, settings, *, core, name, frames, **kwargs):
+        if name.endswith("-S02") and attempts["n"] == 0:
+            attempts["n"] += 1
+            return SimpleNamespace(ok=False, detail="CUDA out of memory",
+                                   image=None, video=None)
+        return fallback(client, settings, core=core, name=name, frames=frames, **kwargs)
+
+    monkeypatch.setattr(project_runner.clip_mod, "run_clip", flaky)
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        retries=2, log=env["logs"].append,
+    )
+
+    assert [s.id for s in result.shots if s.ok] == ["S01", "S02", "S03"]
+    assert attempts["n"] == 1
+    assert any("重试 2/2" in line for line in env["logs"])
+
+
+def test_qa_report_is_attached_when_enabled(run_env, monkeypatch):
+    from h3 import qa
+
+    env = run_env
+    report = qa.QaReport([
+        qa.ShotMetrics("S01", 39, 5.0, 6.0, 100.0, (120.0, 120.0, 120.0)),
+    ])
+    monkeypatch.setattr(qa, "evaluate", lambda *a, **k: report)
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), qa=True, log=env["logs"].append,
+    )
+
+    assert result.qa is report
+    assert result.qa_ok is True
+    assert any("QA：" in line for line in env["logs"])
+
+
+def test_qa_dependency_error_does_not_block_the_film(run_env, monkeypatch):
+    """QA 是可选依赖：缺 numpy/Pillow 只记一笔，成片不能因此作废。"""
+    from h3 import qa
+
+    env = run_env
+
+    def boom(*args, **kwargs):
+        raise qa.QaDependencyError("量化验收需要 numpy；安装：pip install numpy")
+
+    monkeypatch.setattr(qa, "evaluate", boom)
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(), qa=True, log=env["logs"].append,
+    )
+
+    assert result.video is not None
+    assert result.qa is None
+    assert "numpy" in result.qa_error
+    assert any("QA 跳过" in line for line in env["logs"])

@@ -201,6 +201,131 @@ def make_ref(
     return graphs.RefImage(uploaded, label=label, width=new_w, height=new_h)
 
 
+# --------------------------------------------------------------------------
+# 阶段定义与统一调度
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Stage:
+    """一个批处理阶段的全部差异点。
+
+    三个阶段（资产 / 分镜图 / 分镜视频）原先各写了一遍「查断点 → 传参考图 →
+    建图 → dry-run → 提交 → 记账」，差异只在提示词、输出目录和图类型。
+    把差异抽成这个 dataclass，循环只留一份。
+    """
+
+    title: str
+    items: Sequence[object]
+    id_of: Callable[[object], str]
+    dest_of: Callable[[object], Path]
+    ref_ids_of: Callable[[object], Sequence[str]]
+    build: Callable[[object, Sequence[graphs.RefImage], ComfyClient], dict]
+    record: Callable[[Settings, object, JobResult], None]
+    missing_hint: str = ""
+    prereq_of: Callable[[object], Path | None] | None = None
+    #: 前置文件的叫法（报错文本用）。默认「前置文件」，视频阶段用「分镜图」，
+    #: 这样 h3.advice 的「前置产物缺失」规则仍然能命中。
+    prereq_label: str = "前置文件"
+
+
+def _run_stage(
+    client: ComfyClient,
+    settings: Settings,
+    stage: _Stage,
+    *,
+    resume: bool,
+    dry_run: bool,
+    ref_max_side: int,
+    log: Logger,
+) -> BatchReport:
+    """跑一个阶段：断点跳过 → 前置检查 → 参考图 → 建图 → 提交 → 记账。"""
+    settings.ensure_dirs()
+    report = BatchReport(stage.title)
+    for item in stage.items:
+        ident = stage.id_of(item)
+        dest = stage.dest_of(item)
+        if resume and dest.exists():
+            report.results.append(JobResult(ident, True, 0.0, dest, "已存在，跳过"))
+            log(f"  {ident} 已存在，跳过")
+            continue
+
+        if stage.prereq_of is not None:
+            prereq = stage.prereq_of(item)
+            if prereq is not None and not prereq.is_file():
+                report.results.append(JobResult(
+                    ident, False, 0.0, None,
+                    f"{stage.prereq_label} {prereq.name} 不存在",
+                ))
+                log(f"  {ident} 缺少{stage.prereq_label} {prereq.name}"
+                    f"（{stage.missing_hint}），终止")
+                return report
+
+        refs: list[graphs.RefImage] = []
+        for ref_id in stage.ref_ids_of(item):
+            src = settings.assets_dir / f"{ref_id}.png"
+            if not src.is_file():
+                report.results.append(
+                    JobResult(ident, False, 0.0, None, f"参考图 {ref_id}.png 不存在")
+                )
+                log(f"  {ident} 缺少参考图 {ref_id}.png（{stage.missing_hint}），终止")
+                return report
+            refs.append(make_ref(client, src, ref_id, ref_max_side))
+
+        graph = stage.build(item, refs, client)
+
+        if dry_run:
+            print(f"--- {ident} ---")
+            print(graphs.graph_summary(graph))
+            report.results.append(JobResult(ident, True, 0.0, None, "dry-run"))
+            continue
+
+        try:
+            result = run_graph(
+                client=client,
+                settings=settings,
+                job_id=ident,
+                graph=graph,
+                dest=dest,
+                log=log,
+                timeout=settings.timeout,
+            )
+        except ComfyError as exc:
+            result = JobResult(ident, False, 0.0, None, str(exc)[:300])
+        stage.record(settings, item, result)
+        report.results.append(result)
+        log("  " + result.summary())
+
+    return report
+
+
+def _record_image(stage: str):
+    """生成「图片类阶段」的记账函数。"""
+
+    def record(settings: Settings, item: object, result: JobResult) -> None:
+        history_mod.record(
+            settings, history_mod.KIND_IMAGE, item.id, result.seconds,
+            ok=result.ok, width=item.width, height=item.height,
+            refs=len(item.refs), vram_mib=result.vram_peak_mib, stage=stage,
+        )
+
+    return record
+
+
+def _record_video(settings: Settings, item: object, result: JobResult) -> None:
+    history_mod.record(
+        settings, history_mod.KIND_VIDEO, item.id, result.seconds,
+        ok=result.ok, frames=item.frames,
+        width=plan.VIDEO_RES[0], height=plan.VIDEO_RES[1], refs=1,
+        vram_mib=result.vram_peak_mib, stage=history_mod.STAGE_VIDEO,
+    )
+
+
+# --------------------------------------------------------------------------
+# 阶段一：资产底图
+# --------------------------------------------------------------------------
+
+
 def run_assets(
     client: ComfyClient,
     settings: Settings,
@@ -220,66 +345,30 @@ def run_assets(
         （《空山剑影》的 A1–A5）。项目自带的定妆照走
         ``h3 project assets <name>``，那里传的是项目自己的资产表。
     """
-    settings.ensure_dirs()
-    report = BatchReport("资产底图")
     items = _pick(plan.ASSETS if assets is None else assets,
                   only, skip, lambda a: a.id)
-
-    for asset in items:
-        dest = settings.assets_dir / f"{asset.id}.png"
-        if resume and dest.exists():
-            report.results.append(JobResult(asset.id, True, 0.0, dest, "已存在，跳过"))
-            log(f"  {asset.id} 已存在，跳过")
-            continue
-
-        refs = []
-        for ref_id in asset.refs:
-            src = settings.assets_dir / f"{ref_id}.png"
-            if not src.exists():
-                report.results.append(
-                    JobResult(asset.id, False, 0.0, None, f"参考图 {ref_id}.png 不存在")
-                )
-                log(f"  {asset.id} 缺少参考图 {ref_id}.png，终止")
-                return report
-            refs.append(make_ref(client, src, ref_id, ref_max_side))
-
-        text = asset_prompt(asset)
-        graph = graphs.build_image_graph(
-            prompt=text,
+    stage = _Stage(
+        title="资产底图",
+        items=items,
+        id_of=lambda asset: asset.id,
+        dest_of=lambda asset: settings.assets_dir / f"{asset.id}.png",
+        ref_ids_of=lambda asset: asset.refs,
+        build=lambda asset, refs, _client: graphs.build_image_graph(
+            prompt=asset_prompt(asset),
             width=asset.width,
             height=asset.height,
             seed=asset.seed + seed_bump,
             filename_prefix=f"h3/assets/{asset.id}",
             refs=refs,
-        )
-
-        if dry_run:
-            print(f"--- {asset.id} ---")
-            print(graphs.graph_summary(graph))
-            report.results.append(JobResult(asset.id, True, 0.0, None, "dry-run"))
-            continue
-
-        try:
-            result = run_graph(
-                client=client,
-                settings=settings,
-                job_id=asset.id,
-                graph=graph,
-                dest=dest,
-                log=log,
-                timeout=settings.timeout,
-            )
-        except ComfyError as exc:
-            result = JobResult(asset.id, False, 0.0, None, str(exc)[:300])
-        history_mod.record(
-            settings, history_mod.KIND_IMAGE, asset.id, result.seconds,
-            ok=result.ok, width=asset.width, height=asset.height,
-            refs=len(asset.refs), vram_mib=result.vram_peak_mib,
-        )
-        report.results.append(result)
-        log("  " + result.summary())
-
-    return report
+        ),
+        record=_record_image(history_mod.STAGE_ASSETS),
+        missing_hint="先跑 `h3 gen assets`",
+    )
+    return _run_stage(
+        client, settings, stage,
+        resume=resume, dry_run=dry_run,
+        ref_max_side=ref_max_side, log=log,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -300,65 +389,29 @@ def run_shots(
     log: Logger = _noop,
 ) -> BatchReport:
     """生成 S01–S09 共 10 张分镜图。"""
-    settings.ensure_dirs()
-    report = BatchReport("分镜图")
     items = _pick(plan.SHOTS, only, skip, lambda s: s.id)
-
-    for shot in items:
-        dest = settings.shots_dir / f"{shot.id}.png"
-        if resume and dest.exists():
-            report.results.append(JobResult(shot.id, True, 0.0, dest, "已存在，跳过"))
-            log(f"  {shot.id} 已存在，跳过")
-            continue
-
-        refs = []
-        for ref_id in shot.refs:
-            src = settings.assets_dir / f"{ref_id}.png"
-            if not src.exists():
-                report.results.append(
-                    JobResult(shot.id, False, 0.0, None, f"参考图 {ref_id}.png 不存在")
-                )
-                log(f"  {shot.id} 缺少参考图 {ref_id}.png（先跑 `h3 gen assets`），终止")
-                return report
-            refs.append(make_ref(client, src, ref_id, ref_max_side))
-
-        text = shot_prompt(shot)
-        graph = graphs.build_image_graph(
-            prompt=text,
+    stage = _Stage(
+        title="分镜图",
+        items=items,
+        id_of=lambda shot: shot.id,
+        dest_of=lambda shot: settings.shots_dir / f"{shot.id}.png",
+        ref_ids_of=lambda shot: shot.refs,
+        build=lambda shot, refs, _client: graphs.build_image_graph(
+            prompt=shot_prompt(shot),
             width=shot.width,
             height=shot.height,
             seed=shot.seed + seed_bump,
             filename_prefix=f"h3/shots/{shot.id}",
             refs=refs,
-        )
-
-        if dry_run:
-            print(f"--- {shot.id} ---")
-            print(graphs.graph_summary(graph))
-            report.results.append(JobResult(shot.id, True, 0.0, None, "dry-run"))
-            continue
-
-        try:
-            result = run_graph(
-                client=client,
-                settings=settings,
-                job_id=shot.id,
-                graph=graph,
-                dest=dest,
-                log=log,
-                timeout=settings.timeout,
-            )
-        except ComfyError as exc:
-            result = JobResult(shot.id, False, 0.0, None, str(exc)[:300])
-        history_mod.record(
-            settings, history_mod.KIND_IMAGE, shot.id, result.seconds,
-            ok=result.ok, width=shot.width, height=shot.height,
-            refs=len(shot.refs), vram_mib=result.vram_peak_mib,
-        )
-        report.results.append(result)
-        log("  " + result.summary())
-
-    return report
+        ),
+        record=_record_image(history_mod.STAGE_SHOTS),
+        missing_hint="先跑 `h3 gen assets`",
+    )
+    return _run_stage(
+        client, settings, stage,
+        resume=resume, dry_run=dry_run,
+        ref_max_side=ref_max_side, log=log,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -388,27 +441,12 @@ def run_videos(
     :param attention: 注意力后端；``None`` = 用 ComfyUI 默认的 pytorch attention。
     :param sigma_shift: 是否显式接 ``MiniMaxH3SigmaShift``。
     """
-    settings.ensure_dirs()
-    report = BatchReport("分镜视频")
     items = _pick(plan.SHOTS, only, skip, lambda s: s.id)
 
-    for shot in items:
-        dest = settings.videos_dir / f"{shot.id}.mp4"
-        if resume and dest.exists():
-            report.results.append(JobResult(shot.id, True, 0.0, dest, "已存在，跳过"))
-            log(f"  {shot.id} 已存在，跳过")
-            continue
-
+    def build(shot: plan.Shot, _refs: Sequence[graphs.RefImage], client: ComfyClient) -> dict:
         frame = settings.shots_dir / f"{shot.id}.png"
-        if not frame.exists():
-            report.results.append(
-                JobResult(shot.id, False, 0.0, None, f"分镜图 {shot.id}.png 不存在")
-            )
-            log(f"  {shot.id} 缺少分镜图（先跑 `h3 gen shots`），终止")
-            return report
-
         uploaded = client.upload_image(frame)
-        graph = graphs.build_video_graph(
+        return graphs.build_video_graph(
             prompt=shot.video_prompt,
             width=plan.VIDEO_RES[0],
             height=plan.VIDEO_RES[1],
@@ -422,31 +460,20 @@ def run_videos(
             sigma_shift=sigma_shift,
         )
 
-        if dry_run:
-            print(f"--- {shot.id} ---")
-            print(graphs.graph_summary(graph))
-            report.results.append(JobResult(shot.id, True, 0.0, None, "dry-run"))
-            continue
-
-        try:
-            result = run_graph(
-                client=client,
-                settings=settings,
-                job_id=shot.id,
-                graph=graph,
-                dest=dest,
-                log=log,
-                timeout=settings.timeout,
-            )
-        except ComfyError as exc:
-            result = JobResult(shot.id, False, 0.0, None, str(exc)[:300])
-        history_mod.record(
-            settings, history_mod.KIND_VIDEO, shot.id, result.seconds,
-            ok=result.ok, frames=shot.frames,
-            width=plan.VIDEO_RES[0], height=plan.VIDEO_RES[1], refs=1,
-            vram_mib=result.vram_peak_mib,
-        )
-        report.results.append(result)
-        log("  " + result.summary())
-
-    return report
+    stage = _Stage(
+        title="分镜视频",
+        items=items,
+        id_of=lambda shot: shot.id,
+        dest_of=lambda shot: settings.videos_dir / f"{shot.id}.mp4",
+        ref_ids_of=lambda _shot: (),
+        build=build,
+        record=_record_video,
+        missing_hint="先跑 `h3 gen shots`",
+        prereq_of=lambda shot: settings.shots_dir / f"{shot.id}.png",
+        prereq_label="分镜图",
+    )
+    return _run_stage(
+        client, settings, stage,
+        resume=resume, dry_run=dry_run,
+        ref_max_side=0, log=log,
+    )

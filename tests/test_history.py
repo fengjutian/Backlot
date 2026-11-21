@@ -291,3 +291,114 @@ def test_forecast_story_scales_with_scene_count(settings):
 def test_cold_start_note_only_for_two_or_more_refs():
     assert history._cold_start_note(1) == ""
     assert "冷启动" in history._cold_start_note(2)
+
+
+# --------------------------------------------------------------------------
+# 阶段隔离：项目首帧图的样本不许污染分镜图预估
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("job", "kind", "expected"),
+    [
+        ("clip/rooftop", history.KIND_IMAGE, history.STAGE_FIRST_FRAME),
+        ("clip/dragon-inn-S03", history.KIND_IMAGE, history.STAGE_FIRST_FRAME),
+        ("S03", history.KIND_IMAGE, history.STAGE_SHOTS),
+        ("A1", history.KIND_IMAGE, history.STAGE_ASSETS),
+        ("S01", history.KIND_VIDEO, history.STAGE_VIDEO),
+    ],
+)
+def test_effective_stage_infers_legacy_entries(job, kind, expected):
+    """旧 history.jsonl 没有 stage 字段，按任务名补推，不能一刀切。"""
+    entry = _entry(job=job, kind=kind)
+    assert history.effective_stage(entry) == expected
+
+
+def test_effective_stage_keeps_explicit_value():
+    entry = _entry(kind=history.KIND_IMAGE, job="S03", stage=history.STAGE_FIRST_FRAME)
+    assert history.effective_stage(entry) == history.STAGE_FIRST_FRAME
+
+
+def test_unknown_job_stage_stays_unknown():
+    """认不出来的任务名保持 unknown——宁可退回基线，也不猜。"""
+    assert history.effective_stage(_entry(kind=history.KIND_IMAGE, job="whatever")) == (
+        history.UNKNOWN_STAGE
+    )
+
+
+def test_record_writes_stage_and_load_reads_it(settings):
+    history.record(
+        settings, history.KIND_IMAGE, "clip/demo", 12.0, refs=1,
+        width=1216, height=512, stage=history.STAGE_FIRST_FRAME,
+    )
+    (entry,) = history.load(settings)
+    assert entry.stage == history.STAGE_FIRST_FRAME
+
+
+def test_shot_estimate_ignores_first_frame_samples():
+    """核心回归：clip 的首帧图样本再慢，也不许被当成 3136x1344 分镜图的样本。"""
+    clips = [
+        _entry(kind=history.KIND_IMAGE, job="clip/dragon-inn-S08", frames=0,
+               seconds=1473.6, width=1216, height=512, refs=2),
+        _entry(kind=history.KIND_IMAGE, job="clip/dragon-inn-S09", frames=0,
+               seconds=589.2, width=1216, height=512, refs=1),
+    ]
+    shot = plan.SHOT_BY_ID["S03"]  # 3136x1344，单参考
+    found = history.estimate_image(
+        clips, width=shot.width, height=shot.height, refs=len(shot.refs),
+        stage=history.STAGE_SHOTS,
+    )
+    assert found.source == "baseline"
+    assert found.seconds == pytest.approx(history.IMAGE_BASELINE_SECONDS[1])
+
+
+def test_shot_estimate_still_uses_shot_samples():
+    shot = plan.SHOT_BY_ID["S03"]
+    entries = [
+        _entry(kind=history.KIND_IMAGE, job=shot.id, frames=0, seconds=63.0,
+               width=shot.width, height=shot.height, refs=len(shot.refs),
+               stage=history.STAGE_SHOTS),
+    ]
+    found = history.estimate_image(
+        entries, width=shot.width, height=shot.height, refs=len(shot.refs),
+        stage=history.STAGE_SHOTS,
+    )
+    assert found.source == "measured"
+    assert found.seconds == pytest.approx(63.0)
+
+
+def test_forecast_film_is_not_poisoned_by_clip_history(settings):
+    """把本机那份被 clip 样本污染的历史复现出来：预估必须退回基线量级。"""
+    for job, refs, seconds in (
+        ("clip/dragon-inn-S06", 1, 517.0),
+        ("clip/dragon-inn-S07", 1, 484.6),
+        ("clip/dragon-inn-S08", 2, 1473.6),
+    ):
+        history.record(
+            settings, history.KIND_IMAGE, job, seconds,
+            width=1216, height=512, refs=refs,
+        )
+    forecast = history.forecast_film(settings)
+    shots = [r for r in forecast.rows if r.stage == "分镜图"]
+    assert {r.source for r in shots} == {"baseline"}
+    assert forecast.total_seconds < 4 * 3600
+
+
+def test_forecast_project_uses_first_frame_stage(settings):
+    """项目模式自己的样本（clip/）仍然可用——隔离不是禁用。"""
+    history.record(
+        settings, history.KIND_IMAGE, "clip/dragon-inn-S01", 30.0,
+        width=1216, height=512, refs=0, stage=history.STAGE_FIRST_FRAME,
+    )
+    proj = project_mod.Project(
+        name="demo",
+        title="演示",
+        shots=(
+            project_mod.ProjectShot(id="S01", title="空镜", core="a ridge", frames=39,
+                                    width=1216, height=512),
+        ),
+    )
+    forecast = history.forecast_project(settings, proj)
+    row = next(r for r in forecast.rows if r.stage == "首帧图")
+    assert row.source in {"measured", "scaled"}
+    assert row.seconds == pytest.approx(30.0)

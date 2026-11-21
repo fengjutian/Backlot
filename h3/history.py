@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 import time
 import unicodedata
@@ -46,6 +47,18 @@ HISTORY_FILENAME = "history.jsonl"
 #: 两种任务类型。刻意只有两种：视频耗时只跟帧数有关，图片跟分辨率/参考图数有关。
 KIND_IMAGE = "image"
 KIND_VIDEO = "video"
+
+#: 生产阶段。**同一张 1216x512 的图，可能是「项目首帧」也可能是「分镜图」，
+#: 耗时能差一个数量级**——早先只按 kind 取样，结果把项目模式首帧图的冷启动
+#: 样本按面积外推去估 3136x1344 的分镜图，10 镜报出 12 小时 32 分（实测 52 分钟）。
+#:
+#: 所以样本必须按阶段隔离：没有同类样本就老实退回 docs/05 基线，
+#: 不许拿别的阶段的样本外推。
+STAGE_ASSETS = "assets"
+STAGE_SHOTS = "shots"
+STAGE_FIRST_FRAME = "first_frame"
+STAGE_VIDEO = "video"
+UNKNOWN_STAGE = ""
 
 
 # --------------------------------------------------------------------------
@@ -97,10 +110,33 @@ class Entry:
     height: int = 0
     refs: int = 0
     vram_mib: int = 0
+    #: 生产阶段（``assets`` / ``shots`` / ``first_frame`` / ``video``）。
+    #: 旧记录没有这个字段，用 :func:`effective_stage` 按任务名补推。
+    stage: str = UNKNOWN_STAGE
 
     @property
     def pixels(self) -> int:
         return self.width * self.height
+
+
+def effective_stage(entry: Entry) -> str:
+    """这条记录属于哪个阶段。新记录直接读字段，老记录按任务名推断。
+
+    推断规则刻意保守：认不出来就返回 ``UNKNOWN_STAGE``，预估时不会被
+    当成任何阶段的样本——宁可退回基线，也不拿错样本外推。
+    """
+    if entry.stage:
+        return entry.stage
+    if entry.kind == KIND_VIDEO:
+        return STAGE_VIDEO
+    job = entry.job
+    if job.startswith("clip/"):
+        return STAGE_FIRST_FRAME
+    if re.match(r"^S\d", job):
+        return STAGE_SHOTS
+    if re.match(r"^A\d", job):
+        return STAGE_ASSETS
+    return UNKNOWN_STAGE
 
 
 def history_path(settings: Settings) -> Path:
@@ -120,9 +156,13 @@ def record(
     height: int = 0,
     refs: int = 0,
     vram_mib: int = 0,
+    stage: str = UNKNOWN_STAGE,
     path: Path | None = None,
 ) -> bool:
     """追加一条记录，返回是否写成功。
+
+    :param stage: 生产阶段。新记录必须传，否则预估只能按任务名猜；
+        ``UNKNOWN_STAGE``（默认）是给测试和兼容旧调用留的。
 
     **绝不因为记不下来而让流水线失败**：磁盘满、目录只读、文件被占用……
     这些都不该让已经跑出来的片子作废。所以这里吞掉 ``OSError``。
@@ -140,6 +180,8 @@ def record(
         "refs": int(refs),
         "vram_mib": int(vram_mib),
     }
+    if stage:
+        payload["stage"] = stage
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
@@ -182,6 +224,7 @@ def load(settings: Settings, path: Path | None = None) -> list[Entry]:
                     height=int(raw.get("height") or 0),
                     refs=int(raw.get("refs") or 0),
                     vram_mib=int(raw.get("vram_mib") or 0),
+                    stage=str(raw.get("stage") or UNKNOWN_STAGE),
                 )
             )
         except (KeyError, TypeError, ValueError):
@@ -189,9 +232,16 @@ def load(settings: Settings, path: Path | None = None) -> list[Entry]:
     return out
 
 
-def usable(entries: Iterable[Entry], kind: str) -> list[Entry]:
-    """筛出可用于估计的样本：同类、成功、耗时为正。"""
-    return [e for e in entries if e.kind == kind and e.ok and e.seconds > 0]
+def usable(entries: Iterable[Entry], kind: str, stage: str | None = None) -> list[Entry]:
+    """筛出可用于估计的样本：同类、成功、耗时为正。
+
+    :param stage: 只要这个生产阶段的样本。``None`` = 不按阶段过滤
+        （给直接调用 :func:`estimate` 的底层测试留的口子；预测入口必须传）。
+    """
+    out = [e for e in entries if e.kind == kind and e.ok and e.seconds > 0]
+    if stage is None:
+        return out
+    return [e for e in out if effective_stage(e) == stage]
 
 
 # --------------------------------------------------------------------------
@@ -222,20 +272,30 @@ def _median(values: Sequence[float]) -> float:
 
 
 def _area_ratio(width: int, height: int, base: Entry) -> float:
-    """目标分辨率相对于样本分辨率的面积比。取不到就按 1 算。"""
+    """目标分辨率相对于样本分辨率的面积比。取不到就按 1 算。
+
+    夹在 ``[0.5, 4]``：扩散耗时对像素数是**次线性**的，纯按面积线性外推
+    在跨分辨率时会高估；而跨阶段的大倍率已经被 :func:`usable` 的 stage
+    过滤挡在门外，这里只防同阶段内的离群值。
+    """
     target = width * height
     if target <= 0 or base.pixels <= 0:
         return 1.0
-    return target / base.pixels
+    return _clamp(target / base.pixels, 0.5, 4.0)
 
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-def estimate_video(entries: Iterable[Entry], frames: int) -> Estimate:
-    """视频耗时只跟帧数有关（输出分辨率固定 1216×512）。"""
-    pool = usable(entries, KIND_VIDEO)
+def estimate_video(entries: Iterable[Entry], frames: int, *,
+                   stage: str | None = STAGE_VIDEO) -> Estimate:
+    """视频耗时只跟帧数有关（输出分辨率固定 1216×512）。
+
+    :param stage: 样本阶段。默认 ``video``——``clip`` / ``story`` / ``project``
+        和成片的视频走的是同一个模型同一套参数，可以共用样本。
+    """
+    pool = usable(entries, KIND_VIDEO, stage)
     frames = max(1, int(frames))
 
     exact = [e.seconds for e in pool if e.frames == frames]
@@ -261,9 +321,15 @@ def estimate_image(
     width: int,
     height: int,
     refs: int,
+    stage: str | None = None,
 ) -> Estimate:
-    """图片耗时由「参考图数」主导，分辨率是次要项。"""
-    pool = usable(entries, KIND_IMAGE)
+    """图片耗时由「参考图数」主导，分辨率是次要项。
+
+    :param stage: 样本阶段（``assets`` / ``shots`` / ``first_frame``）。
+        ``None`` = 不按阶段过滤，只给底层测试用；预测入口必须传具体阶段，
+        否则项目首帧图的冷启动样本会污染分镜图预估。
+    """
+    pool = usable(entries, KIND_IMAGE, stage)
     refs = max(0, int(refs))
 
     exact = [
@@ -308,12 +374,13 @@ def estimate(
     width: int = 0,
     height: int = 0,
     refs: int = 0,
+    stage: str | None = None,
 ) -> Estimate:
     """按任务类型分派。"""
     items = list(entries)
     if kind == KIND_VIDEO:
-        return estimate_video(items, frames)
-    return estimate_image(items, width=width, height=height, refs=refs)
+        return estimate_video(items, frames, stage=stage)
+    return estimate_image(items, width=width, height=height, refs=refs, stage=stage)
 
 
 # --------------------------------------------------------------------------
@@ -475,13 +542,13 @@ def forecast_film(settings: Settings, entries: list[Entry] | None = None) -> For
         forecast.add(
             "资产底图", asset.id,
             estimate_image(items, width=asset.width, height=asset.height,
-                           refs=len(asset.refs)),
+                           refs=len(asset.refs), stage=STAGE_ASSETS),
         )
     for shot in plan_mod.SHOTS:
         forecast.add(
             "分镜图", shot.id,
             estimate_image(items, width=shot.width, height=shot.height,
-                           refs=len(shot.refs)),
+                           refs=len(shot.refs), stage=STAGE_SHOTS),
             note=_cold_start_note(len(shot.refs)),
         )
     for shot in plan_mod.SHOTS:
@@ -502,7 +569,8 @@ def forecast_project(settings: Settings, project, entries: list[Entry] | None = 
         refs = len(shot.asset_refs) + (1 if shot.relays else 0)
         forecast.add(
             "首帧图", shot.id,
-            estimate_image(items, width=shot.width, height=shot.height, refs=refs),
+            estimate_image(items, width=shot.width, height=shot.height, refs=refs,
+                           stage=STAGE_FIRST_FRAME),
             note=_cold_start_note(refs),
         )
         forecast.add(
@@ -534,7 +602,7 @@ def forecast_clip(
             estimate_image(items,
                            width=width or clip_mod.CLIP_IMAGE_RES[0],
                            height=height or clip_mod.CLIP_IMAGE_RES[1],
-                           refs=refs),
+                           refs=refs, stage=STAGE_FIRST_FRAME),
             note=_cold_start_note(refs),
         )
     forecast.add("视频", "clip", estimate_video(items, frames), note=f"{frames} 帧")
@@ -565,7 +633,7 @@ def forecast_story(
                 estimate_image(items,
                                width=width or clip_mod.CLIP_IMAGE_RES[0],
                                height=height or clip_mod.CLIP_IMAGE_RES[1],
-                               refs=refs),
+                               refs=refs, stage=STAGE_FIRST_FRAME),
                 note=_cold_start_note(refs),
             )
         forecast.add("视频", label, estimate_video(items, frames), note=f"{frames} 帧")

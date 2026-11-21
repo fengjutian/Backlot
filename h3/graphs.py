@@ -503,7 +503,7 @@ def validate_graph(graph: Mapping[str, Any], object_info: Mapping[str, Any]) -> 
 
     for node_id, node in graph.items():
         class_type = node.get("class_type")
-        if class_type not in object_info:
+        if not object_info.get(class_type):
             problems.append(f"节点 {node_id}: 未知 class_type {class_type!r}（ComfyUI 里没有这个节点）")
             continue
 

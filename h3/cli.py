@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -236,7 +236,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
           f"steps {graphs.VIDEO_SAMPLER['steps']}  "
           f"sigma {graphs.VIDEO_SAMPLER['shift_video']}/{graphs.VIDEO_SAMPLER['shift_audio']}  "
           f"sampler {graphs.VIDEO_SAMPLER['sampler_name']}")
-    _echo(f"  帧数规则 17k+5: " + ", ".join(str(s.frames) for s in plan.SHOTS))
+    _echo("  帧数规则 17k+5: " + ", ".join(str(s.frames) for s in plan.SHOTS))
     return 0
 
 
@@ -708,6 +708,7 @@ def cmd_project_run(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             assemble=not args.no_assemble,
             restart_each_shot=args.restart_each_shot,
+            qa=args.qa,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -725,6 +726,15 @@ def cmd_project_run(args: argparse.Namespace) -> int:
     _echo(f"  用时 {result.seconds:.1f}s")
     if result.failed:
         _echo(advice_mod.summarize([s.message for s in result.failed]))
+    if result.qa is not None:
+        _echo("")
+        _echo(result.qa.render(title="量化验收"))
+        if not result.qa.ok:
+            _echo("  不达标：对照图在 work/qa/，先把静帧/漂移那几镜补拍")
+    elif result.qa_error:
+        _echo(f"  QA 未执行：{result.qa_error}")
+    if result.qa_ok is False:
+        return 1
     return 0 if result.ok or args.dry_run else 1
 
 
@@ -856,7 +866,8 @@ def cmd_web(args: argparse.Namespace) -> int:
 
     settings = _settings_from_args(args)
     settings.ensure_dirs()
-    app = create_app(settings)
+    token = args.token if args.token is not None else os.environ.get("H3_WEB_TOKEN", "")
+    app = create_app(settings, token=token)
 
     _echo(f"输入页   http://{args.host}:{args.port}")
     _echo(f"ComfyUI  {settings.server}")
@@ -867,7 +878,6 @@ def cmd_web(args: argparse.Namespace) -> int:
 
 
 def cmd_dump_graph(args: argparse.Namespace) -> int:
-    settings = _settings_from_args(args)
     if args.shot:
         shot = plan.SHOT_BY_ID[args.shot]
         graph = graphs.build_image_graph(
@@ -1246,6 +1256,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "一个新实例的第一张图能成，之后必 OOM；"
                          "每镜多约 45 秒换稳定")
     pp.add_argument("--dry-run", action="store_true", help="只打印每镜的提示词，不提交")
+    pp.add_argument("--qa", action="store_true",
+                    help="成片后跑量化验收（静帧级镜头/跨镜色调漂移）；"
+                         "需要 numpy + Pillow，不达标时退出码为 1")
     pp.set_defaults(func=cmd_project_run)
 
     p = sub.add_parser(
@@ -1277,6 +1290,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--host", default="127.0.0.1", help="监听地址，默认只绑本地")
     p.add_argument("--port", type=int, default=8080, help="端口，默认 8080")
+    p.add_argument("--token", default=None,
+                   help="访问 token（默认读 H3_WEB_TOKEN；设了才启用访问控制）。"
+                        "非本机监听时强烈建议设置，第一次用 /?token=… 打开")
     p.set_defaults(func=cmd_web)
 
     p = sub.add_parser("assemble", parents=[common], help="合成成片")

@@ -178,6 +178,53 @@ def test_upload_rejects_empty_file(client: TestClient):
 
 
 # --------------------------------------------------------------------------
+# 访问控制 / 上传上限 / 参考图越界
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def token_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setattr(web_app, "ComfyClient", _OfflineComfy)
+    return TestClient(web_app.create_app(settings, token="s3cret"))
+
+
+def test_token_is_required_for_api(token_client: TestClient):
+    assert token_client.get("/api/health").status_code == 401
+    assert token_client.get("/api/health", headers={"X-H3-Token": "s3cret"}).status_code == 200
+
+
+def test_query_token_sets_cookie_for_the_page(token_client: TestClient):
+    """浏览器第一次用 /?token=… 打开，之后页面里的 fetch 靠 cookie 通过。"""
+    r = token_client.get("/?token=s3cret")
+    assert r.status_code == 200
+    assert "h3_token" in token_client.cookies
+    assert token_client.get("/api/health").status_code == 200
+
+
+def test_wrong_token_is_rejected(token_client: TestClient):
+    assert token_client.get("/api/health?token=nope").status_code == 401
+
+
+def test_upload_has_a_size_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(web_app, "MAX_UPLOAD_BYTES", 16)
+    r = client.post("/api/uploads", files={"file": ("ref.png", b"x" * 17, "image/png")})
+    assert r.status_code == 413
+
+
+def test_ref_must_stay_inside_work(settings: Settings, tmp_path: Path):
+    manager = web_app.JobManager(settings)
+    outside = tmp_path.parent / "outside.png"
+    with pytest.raises(web_app.HTTPException) as excinfo:
+        manager._resolve_ref(str(outside))
+    assert excinfo.value.status_code == 400
+
+    inside = settings.clips_dir / "_uploads" / "ok.png"
+    inside.parent.mkdir(parents=True, exist_ok=True)
+    inside.write_bytes(b"png")
+    assert manager._resolve_ref(str(inside)) == inside.resolve()
+
+
+# --------------------------------------------------------------------------
 # 提交生成
 # --------------------------------------------------------------------------
 

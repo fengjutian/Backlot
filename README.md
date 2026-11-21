@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 338 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 554 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -87,6 +87,7 @@ minimax-h3/
 │   ├── config.py                   路径与模型注册表（含精确字节数 / sha256）
 │   ├── prompts.py                  风格底座与提示词拼装
 │   ├── plan.py                     制片计划：资产表 / 分镜表 / 时轴（唯一事实来源）
+│   ├── media.py                    资产/镜头共用的画面规格基类（MediaSpec）
 │   ├── graphs.py                   ComfyUI API 图构建器 + 校验器
 │   ├── client.py                   ComfyUI HTTP 客户端
 │   ├── runner.py                   批量调度（断点续跑、串行、计时）
@@ -99,7 +100,8 @@ minimax-h3/
 │   ├── projects/                   项目实例（每个项目一个 .py，如 dragon_inn.py）
 │   ├── doctor.py                   环境体检
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
-│   ├── history.py                  本机耗时历史 + 开跑前预估
+│   ├── history.py                  本机耗时历史 + 开跑前预估（按生产阶段取样）
+│   ├── qa.py                       量化验收（静帧/色调/人物一致性），可选 numpy+Pillow
 │   ├── degrade.py                  OOM 阶梯降级（参考图 → 分辨率 → 帧数）
 │   ├── cli.py                      命令行入口
 │   └── web/                        FastAPI 输入页（可选依赖，见下）
@@ -107,7 +109,7 @@ minimax-h3/
 │   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
 │   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          479 项 pytest 回归测试
+└── tests/                          554 项 pytest 回归测试
 ```
 
 ---
@@ -195,8 +197,13 @@ python -m h3 project list                      # 有哪些项目
 python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
 python -m h3 project assets cyberpunk-duel     # 生成项目自带的定妆照
 python -m h3 -v project run dragon-inn         # 跑
+python -m h3 -v project run dragon-inn --qa    # 跑完顺带做量化验收（静帧/色调漂移）
 python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 ```
+
+> **分段跑不拼成片**：`--from/--limit` 只补片段，只有覆盖全片的那次运行才写
+> `work/clip/<项目名>.mp4`。`--qa` 需要 numpy + Pillow（只这个开关要），
+> 不达标时退出码为 1，对照图落在 `work/qa/`。
 
 **它和 `h3 plan` 的根本区别在参考图的来源**：
 
@@ -334,7 +341,10 @@ python -m h3 web --port 8080
 本机实测：首帧图 30 秒（冷启动 80 秒）+ 出视频 172 秒，
 单场景端到端约 3 分半（冷启动约 5 分半），4 场景故事端到端 817.8 秒。
 
-> 服务能直接把显卡跑满，默认只绑 `127.0.0.1`，且没有任何访问控制。
+> 服务能直接把显卡跑满，默认只绑 `127.0.0.1`。要从别的机器访问，请同时设 token：
+> `python -m h3 web --host 0.0.0.0 --token <随机串>`（或 `H3_WEB_TOKEN`），
+> 然后第一次用 `/?token=<随机串>` 打开。参考图上传上限 20 MiB，
+> `refs` 只接受 `work/` 内的路径。
 
 
 ---
@@ -342,8 +352,12 @@ python -m h3 web --port 8080
 ## 开发
 
 ```powershell
-python -m pytest tests -q     # 479 项测试
+python -m pytest tests -q     # 554 项测试
+python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 ```
+
+CI 跑同样的三件事：ruff、pytest、`scripts/sync_docs_prompts.py --check`、
+以及 README 测试数量与实际套件的比对（`scripts/sync_test_count.py --check`）。
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、
 参考图依赖关系、**提示词否定词回归**（守住「无 CFG 模型不写 `no XXX`」这条铁律）、
@@ -353,7 +367,11 @@ API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频
 成片响度只归一化一次、API 契约）、**失败诊断**（OOM 与 CUDA 粘滞不能判反、
 判不出来就不说话、批量同类只讲一次）、**OOM 阶梯降级**（只在 OOM 时降、
 降级后的参数真的被下一次提交用上、减帧默认关闭、历史记实际生效值）、
-**耗时预估**（坏行容错、实测 → 外推 → 基线三级回退）。
+**耗时预估**（坏行容错、实测 → 外推 → 基线三级回退、**按生产阶段隔离样本**）、
+**提交前 API 图校验**（`/object_info` 键名/悬空链接拦截）、**编排级路径**
+（`run_graph` 落盘与 staging 清理、`run_project` 的分段跑护栏 / 重试 / QA 门禁）、
+**量化验收**（静帧与色调阈值、缺依赖时不阻塞出片）、
+**Web 安全边界**（token / 上传上限 / 参考图越界拒绝）。
 
 ---
 

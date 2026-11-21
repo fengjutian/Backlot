@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable
 
 from . import assemble as assemble_mod
 from . import clip as clip_mod
@@ -79,6 +79,11 @@ class ProjectResult:
     video: Path | None = None
     seconds: float = 0.0
     message: str = ""
+    #: 量化验收报告（``--qa`` 时才跑）。类型是 :class:`h3.qa.QaReport`，
+    #: 这里用 object 是为了不让「可选依赖」渗进主模块的导入链。
+    qa: object | None = None
+    #: QA 跑不起来的原因（缺 numpy/Pillow 等）。没跑 QA 时为 None。
+    qa_error: str = ""
 
     @property
     def failed(self) -> list[ShotResult]:
@@ -87,6 +92,13 @@ class ProjectResult:
     @property
     def ok(self) -> bool:
         return bool(self.shots) and not self.failed
+
+    @property
+    def qa_ok(self) -> bool | None:
+        """``True``/``False`` = 跑了 QA；``None`` = 没跑。"""
+        if self.qa is None:
+            return None
+        return bool(getattr(self.qa, "ok", False))
 
 
 # --------------------------------------------------------------------------
@@ -460,6 +472,7 @@ def run_project(
     dry_run: bool = False,
     assemble: bool = True,
     restart_each_shot: bool = False,
+    qa: bool = False,
     log: Logger = _noop,
 ) -> ProjectResult:
     """跑一个项目：逐镜接力出片 → 拼接 → 响度归一化。
@@ -480,6 +493,8 @@ def run_project(
 
         重启进程是唯一可靠的办法：代价是每镜多约 45 秒，换来每镜都稳。
         跑得顺（显存够大的机器）就不用开这个开关。
+    :param qa: 成片后跑量化验收（静帧级镜头 / 跨镜色调漂移）。需要
+        ``numpy`` + ``Pillow``；缺依赖时只记一条 ``qa_error``，不影响出片。
     """
     started = time.time()
     settings.ensure_dirs()
@@ -491,6 +506,12 @@ def run_project(
         indices = indices[start - 1:]
     if limit:
         indices = indices[:limit]
+
+    #: 这次是否覆盖了**整条片子**。只有覆盖全片才允许拼接成片：
+    #: 分段跑（``--from`` / ``--limit``）拼出来的是一条残片，而目标文件名
+    #: 和成片是同一个（``work/clip/<项目名>.mp4``），会把上次的成片直接覆盖掉。
+    #: 拼不拼不是「顺便」的小事，是数据安全问题，所以判定放在这里、只认全片。
+    full_run = indices == list(range(len(all_shots)))
 
     ffmpeg = assemble_mod.find_ffmpeg(None)
     relay = relay_dir(settings)
@@ -607,6 +628,7 @@ def run_project(
         restarts = 0
         max_attempts = max(1, retries)
         max_restarts = MAX_RESTARTS
+        shot_started = time.time()
         while attempt <= max_attempts:
             if attempt > 1:
                 log(f"    重试 {attempt}/{max_attempts}")
@@ -629,7 +651,6 @@ def run_project(
                     break
                 # 重启不消耗重试次数
                 continue
-            t0 = time.time()
             try:
                 clip_result = clip_mod.run_clip(
                     client,
@@ -663,7 +684,7 @@ def run_project(
 
         if clip_result is None or not clip_result.ok:
             result.shots.append(
-                ShotResult(shot.id, False, time.time() - started,
+                ShotResult(shot.id, False, time.time() - shot_started,
                            message="渲染失败" if clip_result is None
                            else clip_result.detail[:300])
             )
@@ -671,13 +692,22 @@ def run_project(
             continue
 
         result.shots.append(
-            ShotResult(shot.id, True, time.time() - started,
+            ShotResult(shot.id, True, time.time() - shot_started,
                        clip_result.image, clip_result.video, "ok")
         )
         _pull_relay(ffmpeg, relay, prefix, shot, clip_result.video, log)
 
     # ---- 拼接 ----
-    if assemble and not dry_run:
+    if assemble and not dry_run and not full_run:
+        # 护栏：分段跑只出片段，**不碰**成片。以前这里会拿本次窗口内的几镜
+        # 拼到 ``<prefix>.mp4``，而那个名字正是全片的成片名——
+        # 一次 ``--from 5 --limit 4`` 就能把 12 镜成片覆盖成 4 镜残片，
+        # 且命令本身还会打印「成片：…」，看起来像成功。
+        log(
+            f"  分段跑（{len(indices)}/{len(all_shots)} 镜），不拼接成片；"
+            "跑完剩余镜头后再做一次不带 --from/--limit 的全量跑即可拼成片"
+        )
+    if assemble and not dry_run and full_run:
         vids = [s.video for s in result.shots if s.ok and s.video]
         # 产物可能在跑的过程中被外部删掉（手滑清理、别的会话清理、
         # 磁盘工具误伤）。这时候直接交给 ffmpeg 只会得到一句
@@ -699,6 +729,25 @@ def run_project(
                 log(f"  响度 {before} -> {after} LUFS（增益 {gain:+.2f} dB）")
             result.video = out
             log(f"  成片：{out}")
+            if qa:
+                from . import qa as qa_mod
+
+                try:
+                    report = qa_mod.evaluate(
+                        vids,
+                        labels=[s.id for s in result.shots if s.ok and s.video],
+                        ffmpeg=ffmpeg,
+                        out_dir=settings.work_dir / "qa",
+                        sheet_name=f"{prefix}-qa.png",
+                    )
+                except qa_mod.QaDependencyError as exc:
+                    result.qa_error = str(exc)
+                    log(f"  QA 跳过：{exc}")
+                else:
+                    result.qa = report
+                    log(f"  QA：{report.summary()}")
+                    for problem in report.problems:
+                        log(f"    ! {problem}")
         else:
             log(f"  有镜失败（{len(vids)}/{len(indices)}），不成片")
 
