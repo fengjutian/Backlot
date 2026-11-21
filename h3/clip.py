@@ -40,7 +40,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from . import assemble as assemble_mod
 from . import degrade as degrade_mod
@@ -311,6 +311,7 @@ def run_clip(
     guard: bool = False,
     guard_video: bool | None = None,
     image_only: bool = False,
+    should_stop: Callable[[], bool] | None = None,
     log=lambda _s: None,
 ) -> ClipResult:
     """跑一个 clip：首帧图 → 图生视频。
@@ -337,6 +338,9 @@ def run_clip(
         「省下的切换」又还回去——所以 story 只在每个阶段的第一镜打开它。
     :param image_only: 只出首帧图就返回。``h3 story`` 的两阶段批处理用它
         把 N 张图先跑完、再统一跑视频，减少图像/视频模型的来回切换。
+    :param should_stop: 可选回调；返回真时在**下一个阶段边界**停下。
+        网页端的「取消任务」用它：`/interrupt` 打断当前采样，这个回调负责
+        不再提交后续阶段。
     """
     guard_video = guard if guard_video is None else guard_video
     if (frames - 5) % 17 != 0:
@@ -347,6 +351,9 @@ def run_clip(
     started = time.time()
     clips_dir = settings.clips_dir
     clips_dir.mkdir(parents=True, exist_ok=True)
+
+    if should_stop is not None and should_stop():
+        return ClipResult(name=name, ok=False, detail="已取消")
 
     seed = derive_seed(core) if seed is None else seed
     base_ref_side = settings.ref_max_side if ref_max_side is None else int(ref_max_side)
@@ -430,6 +437,8 @@ def run_clip(
         )
 
     # ---- 第一步：首帧图 ----
+    if should_stop is not None and should_stop():
+        return _fail("已取消")
     if not skip_image:
         if guard and not dry_run and not session.ensure_ready(
             client, settings, log=log,
@@ -538,6 +547,8 @@ def run_clip(
         )
 
     # ---- 第二步：图生视频 ----
+    if should_stop is not None and should_stop():
+        return _fail("已取消", image=image_path)
     if guard_video and not dry_run and not session.ensure_ready(
         client, settings, log=log,
     ):

@@ -547,3 +547,18 @@ def test_image_only_stops_after_the_first_frame(tmp_path):
     assert result.video is None
     assert result.frames == 0
     assert len(client.queued) == 1, "只该提交首帧图"
+
+def test_should_stop_before_the_video_stage(tmp_path):
+    """取消后不再提交视频阶段；首帧图已经落盘就保留。"""
+    from h3.config import Settings
+
+    client = _FakeClient()
+    settings = Settings(work_dir=tmp_path)
+    result = clip.run_clip(
+        client, settings, core="a lone swordswoman", name="stop-me",
+        should_stop=lambda: len(client.queued) >= 1,
+    )
+
+    assert not result.ok
+    assert "已取消" in result.detail
+    assert len(client.queued) == 1, "视频阶段不该再提交"

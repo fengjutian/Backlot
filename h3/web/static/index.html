@@ -327,6 +327,9 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:16px;color:v
       <div class="stage">
         <div class="bar" id="bar"><i></i></div>
         <div class="txt" id="statetext">尚未提交任何任务。</div>
+        <div class="actions" style="margin-top:8px">
+          <button class="ghost" id="btn-cancel" style="display:none">取消任务</button>
+        </div>
       </div>
 
       <div id="errbox" class="errbox" style="display:none"></div>
@@ -377,6 +380,7 @@ const $ = (id) => document.getElementById(id);
 let refPaths = [];
 let pollTimer = null;
 let activeJob = null;
+let activeKind = "clip";   // clip | story —— 取消时决定打哪个接口
 let renderedFor = null;   // 当前渲染日志的任务 id
 let renderedLogs = 0;     // 已经渲染过的日志行数
 
@@ -651,6 +655,7 @@ $("btn-run").onclick = async () => {
 
 function pollJob(id, kind) {
   clearTimeout(pollTimer);
+  activeKind = kind;
   const url = (kind === "story" ? "/api/story/" : "/api/clips/") + id;
   pollTimer = setTimeout(async () => {
     try {
@@ -672,6 +677,22 @@ function pollJob(id, kind) {
   }, 1200);
 }
 
+$("btn-cancel").onclick = async () => {
+  if (!activeJob) return;
+  const prefix = activeKind === "story" ? "/api/story/" : "/api/clips/";
+  $("btn-cancel").disabled = true;
+  try {
+    const r = await fetch(prefix + activeJob + "/cancel", { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    logLine("已请求取消任务 " + activeJob);
+    renderJob(j);
+  } catch (e) {
+    $("btn-cancel").disabled = false;
+    toast("取消失败：" + e.message, true);
+  }
+};
+
 function renderJob(j) {
   // 把任务日志追加到「运行日志」面板里（只追加新增行，切任务时重置）
   if (j.id !== renderedFor) { renderedFor = j.id; renderedLogs = 0; }
@@ -680,12 +701,18 @@ function renderJob(j) {
     renderedLogs = j.logs.length;
   }
   const texts = {
-    queued: "排队中…", running: "生成中…", done: "完成", error: "失败"
+    queued: "排队中…", running: "生成中…", done: "完成",
+    error: "失败", cancelled: "已取消"
   };
-  const pct = j.status === "done" ? 100 : (j.status === "running" ? 62 : 18);
+  const pct = j.status === "done" || j.status === "cancelled"
+    ? 100 : (j.status === "running" ? 62 : 18);
   setStage(pct, texts[j.status] + " · " + (j.name || ""), j.status === "running");
+  $("btn-cancel").style.display =
+    (j.status === "queued" || j.status === "running") ? "" : "none";
+  $("btn-cancel").disabled = false;
 
-  if (j.error) { showError(j.error); }
+  // 取消不是错误，不要弹红框；保留已经出好的部分。
+  if (j.error && j.status !== "cancelled") { showError(j.error); }
 
   if (j.prompts) {
     $("p-image").textContent = j.prompts.image || "";
@@ -800,8 +827,10 @@ async function loadHistory() {
       return;
     }
     const rows = data.jobs.map((j) => {
-      const badge = {queued: "排队", running: "生成中", done: "完成", error: "失败"}[j.status];
-      const color = {queued: "#7c7a72", running: "#c97b3f", done: "#2f6f5e", error: "#b4433f"}[j.status];
+      const badge = {queued: "排队", running: "生成中", done: "完成",
+                     error: "失败", cancelled: "已取消"}[j.status] || j.status;
+      const color = {queued: "#7c7a72", running: "#c97b3f", done: "#2f6f5e",
+                     error: "#b4433f", cancelled: "#7c7a72"}[j.status] || "#7c7a72";
       return '<tr class="clickable" data-id="' + j.id + '" data-kind="' + (j.kind || "clip") + '">' +
              '<td class="mono" style="white-space:nowrap">' + new Date(j.created * 1000)
                .toLocaleTimeString("zh-CN", {hour12: false}) + '</td>' +

@@ -43,7 +43,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from . import assemble as assemble_mod
 from . import clip as clip_mod
@@ -526,6 +526,7 @@ def run_story(
     phase_split: bool = True,
     retries: int = 2,
     guard: bool = True,
+    should_stop: Callable[[], bool] | None = None,
     log=lambda _s: None,
     on_scene=None,
 ) -> StoryResult:
@@ -553,6 +554,8 @@ def run_story(
         重试前会清队列 + 卸显存。
     :param guard: 每阶段提交前等「队列空 + 空闲显存够」（:mod:`h3.session`）。
         两阶段模式下只在每个阶段的**第一镜**打开，同阶段内不反复卸模型。
+    :param should_stop: 可选回调；返回真时在下一个镜头边界停下（网页取消用）。
+        已经出好的镜头会保留，未跑的镜头直接放弃，**不拼接**。
     :param style: 风格底座。``None`` = 不加底座；默认是 :data:`h3.prompts.STYLE_BIBLE`。
         换题材时用 :func:`h3.prompts.resolve_style` 读 ``styles/<name>.txt``。
     :param on_scene: 进度回调 ``(index, status, SceneResult)``。
@@ -562,6 +565,12 @@ def run_story(
     limit = effective_limit(limit)
     scenes, note = split_scenes(core, limit=limit)
     log(f"拆出 {len(scenes)} 个场景")
+
+    def _stopped() -> bool:
+        return bool(should_stop is not None and should_stop())
+
+    if _stopped():
+        return StoryResult([], None, False, "已取消", time.time() - started, note)
 
     # 产物全部平铺在 clips_dir 下——``/media/{name}`` 只能读一层，
     # 平铺了网页端取产物才不用另外开路由。
@@ -606,6 +615,7 @@ def run_story(
             skip_existing=not force,
             guard=guard_stage,
             guard_video=guard_video_stage,
+            should_stop=should_stop,
             log=log,
         )
 
@@ -655,6 +665,8 @@ def run_story(
         image_ok: dict[int, bool] = {}
         first_a = True
         for scene in scenes:
+            if _stopped():
+                break
             log(f"[A {scene.index}/{len(scenes)}] "
                 f"{scene.shot_type} · {scene.description[:28]}")
             if on_scene is not None:
@@ -685,6 +697,8 @@ def run_story(
         phase_started = time.time()
         first_b = True
         for scene in scenes:
+            if _stopped():
+                break
             if not image_ok.get(scene.index):
                 continue
             previous = results_by_index.get(scene.index)
@@ -705,6 +719,8 @@ def run_story(
     else:
         # 单趟模式：逐镜「图 → 视频」，每镜两次模型切换（A/B 对照用）。
         for scene in scenes:
+            if _stopped():
+                break
             log(f"[{scene.index}/{len(scenes)}] "
                 f"{scene.shot_type} · {scene.description[:28]}")
             if on_scene is not None:
@@ -722,6 +738,14 @@ def run_story(
         for scene in scenes
         if scene.index in results_by_index
     ]
+
+    if _stopped():
+        done = sum(1 for row in results if row.ok and row.video is not None)
+        return StoryResult(
+            results, None, False,
+            f"已取消（{done}/{len(scenes)} 镜完成，未拼接）",
+            time.time() - started, note,
+        )
 
     # dry-run 下每镜只打印了 API 图，没有真正的视频文件，没得可拼。
     if dry_run:

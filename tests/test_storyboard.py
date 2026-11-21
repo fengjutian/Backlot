@@ -680,3 +680,22 @@ def test_no_phase_split_keeps_the_old_interleaved_order(monkeypatch, tmp_path):
     assert result.ok
     assert len(seen) == 3
     assert all(pair == (False, False) for pair in seen)
+
+def test_story_stops_between_scenes_when_cancelled(monkeypatch, tmp_path):
+    """取消回调为真时，下一个镜头不再提交，也不拼成片。"""
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    calls = _stub_run_clip(monkeypatch, settings)
+
+    result = storyboard.run_story(
+        None, settings, core="剑出鞘。刺客冲上。他挥剑斩击。",
+        name="story-cancel", phase_split=False,
+        should_stop=lambda: len(calls) >= 1,
+    )
+
+    assert len(calls) == 1
+    assert "已取消" in result.detail
+    assert result.final is None
+    assert result.ok is False

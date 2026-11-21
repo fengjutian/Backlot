@@ -661,3 +661,91 @@ def test_job_pruning_keeps_running_jobs(settings: Settings, monkeypatch):
     manager.shutdown()
     assert len(kept) == 3
     assert "j1" in kept and "j3" in kept, "运行/排队的任务不能被淘汰"
+
+# --------------------------------------------------------------------------
+# 取消 / 退出清理
+# --------------------------------------------------------------------------
+
+
+def test_cancel_queued_job(settings: Settings, monkeypatch):
+    manager = web_app.JobManager(settings)
+    monkeypatch.setattr(manager._pool, "submit", lambda *a, **k: None)
+
+    job = manager.submit(web_app.ClipRequest(prompt="竹林", frames=73))
+    assert job.status == "queued"
+
+    cancelled = manager.cancel(job.id)
+
+    assert cancelled.status == "cancelled"
+    assert cancelled.cancel_requested is True
+    manager.shutdown()
+
+
+def test_cancel_running_job_interrupts_comfy(settings: Settings, monkeypatch):
+    manager = web_app.JobManager(settings)
+    job = web_app.Job(id="running1", name="n", prompt="p", status="running")
+    with manager._lock:
+        manager._jobs[job.id] = job
+        manager._order.append(job.id)
+
+    calls: list[object] = []
+
+    class _Comfy:
+        def __init__(self, server: str, timeout: float | None = None) -> None:
+            self.server = server
+
+        def queue(self) -> dict:
+            return {"queue_running": [["1", "pid-1"]], "queue_pending": []}
+
+        def delete_queue(self, ids: list[str]) -> None:
+            calls.append(("delete", ids))
+
+        def interrupt(self) -> None:
+            calls.append("interrupt")
+
+    monkeypatch.setattr(web_app, "ComfyClient", _Comfy)
+
+    manager.cancel("running1")
+
+    assert job.status == "cancelled"
+    assert job.cancel_requested is True
+    assert ("delete", ["pid-1"]) in calls
+    assert "interrupt" in calls
+    manager.shutdown()
+
+
+def test_cancel_unknown_job_is_404(client: TestClient):
+    response = client.post("/api/clips/nope/cancel")
+    assert response.status_code == 404
+
+
+def test_shutdown_cancels_pending_and_interrupts(settings: Settings, monkeypatch):
+    manager = web_app.JobManager(settings)
+    with manager._lock:
+        for index, status in enumerate(["queued", "running", "done"]):
+            job = web_app.Job(id=f"j{index}", name="n", prompt="p", status=status)
+            manager._jobs[job.id] = job
+            manager._order.append(job.id)
+
+    calls: list[str] = []
+
+    class _Comfy:
+        def __init__(self, server: str, timeout: float | None = None) -> None:
+            pass
+
+        def queue(self) -> dict:
+            return {"queue_running": [], "queue_pending": []}
+
+        def delete_queue(self, ids: list[str]) -> None:
+            pass
+
+        def interrupt(self) -> None:
+            calls.append("interrupt")
+
+    monkeypatch.setattr(web_app, "ComfyClient", _Comfy)
+    manager.shutdown()
+
+    assert manager._jobs["j0"].status == "cancelled"
+    assert manager._jobs["j1"].status == "cancelled"
+    assert manager._jobs["j2"].status == "done", "已完成的任务不该被改状态"
+    assert calls == ["interrupt"]

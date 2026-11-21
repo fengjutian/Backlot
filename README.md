@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 638 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 644 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -114,7 +114,7 @@ minimax-h3/
 │   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          638 项 pytest 回归测试
+└── tests/                          644 项 pytest 回归测试
 ```
 
 ---
@@ -350,6 +350,12 @@ python -m h3 web --port 8080
 本机实测：首帧图 30 秒（冷启动 80 秒）+ 出视频 172 秒，
 单场景端到端约 3 分半（冷启动约 5 分半），4 场景故事端到端 817.8 秒。
 
+页面上的**取消任务**会 `POST /api/clips/{id}/cancel`（故事是
+`/api/story/{id}/cancel`）：排队中的任务直接不跑，运行中的任务额外
+`/interrupt` 打断当前采样，在下一个阶段/镜头边界停下；已经出好的镜头保留，
+但不会拼成片。**Ctrl+C 退出服务时**也会先取消任务并清一次 ComfyUI 队列，
+不会把一个还在采样的 prompt 留在 GPU 上。
+
 > 服务能直接把显卡跑满，默认只绑 `127.0.0.1`。要从别的机器访问，请同时设 token：
 > `python -m h3 web --host 0.0.0.0 --token <随机串>`（或 `H3_WEB_TOKEN`），
 > 然后第一次用 `/?token=<随机串>` 打开。参考图上传上限 20 MiB，
@@ -362,7 +368,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 638 项测试
+python -m pytest tests -q      # 644 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）
@@ -381,7 +387,7 @@ ffmpeg 子进程卡住不会把 CI 挂死。
 **qa rawvideo 抽帧**（不落逐帧 PNG、只留一张中间帧、运动量判静帧）、
 **启动参数单一来源**（README / ps1 / 报错提示不许抄漏 8GB 救星组）、
 API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频响度归一化、
-**控制台输出编码自适应**（中文 Windows 上不乱码）、CLI 端到端、**FastAPI 输入页的 HTTP 路径**（提交 / 轮询 / 产物读取 / 路径穿越拦截 / 单 worker 队列）、
+**控制台输出编码自适应**（中文 Windows 上不乱码）、CLI 端到端、**FastAPI 输入页的 HTTP 路径**（提交 / 轮询 / 产物读取 / 路径穿越拦截 / 单 worker 队列 / **取消与退出清理**）、
 **故事自动分镜**（拆分规则、否定词剥离、景别 / 运动派生、场景数硬上限、拼接、
 成片响度只归一化一次、API 契约）、**失败诊断**（OOM 与 CUDA 粘滞不能判反、
 判不出来就不说话、批量同类只讲一次）、**OOM 阶梯降级**（只在 OOM 时降、

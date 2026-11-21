@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field
 from .. import clip as clip_mod
 from .. import project as project_mod
 from .. import prompts as prompts_mod
+from .. import session
 from .. import storyboard as storyboard_mod
 from ..client import ComfyClient, ComfyError
 from ..config import Settings, comfy_launch_command
@@ -191,9 +192,11 @@ class Job:
     name: str
     prompt: str
     kind: str = "clip"  # clip | story
-    status: str = "queued"  # queued | running | done | error
+    status: str = "queued"  # queued | running | done | error | cancelled
     logs: list[str] = field(default_factory=list)
     error: str = ""
+    cancel_requested: bool = False
+    """用户点了取消 / 服务正在退出。worker 在下一个边界处停下。"""
     image: str = ""  # /media/ 下的文件名
     video: str = ""
     seconds: float = 0.0
@@ -240,6 +243,8 @@ class JobManager:
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="h3-web")
         self._counter = 0
+        #: 服务正在退出：worker 看到它就不再提交新阶段。
+        self._closed = False
 
     # -- 查询 ------------------------------------------------------------
 
@@ -256,6 +261,35 @@ class JobManager:
         """排队中 + 运行中的任务数。"""
         with self._lock:
             return sum(1 for j in self._jobs.values() if j.status in {"queued", "running"})
+
+    def cancel(self, job_id: str) -> Job:
+        """取消任务。
+
+        * 排队中：直接标记取消，worker 拿到它时不会提交；
+        * 运行中：标记取消 + ``/interrupt`` 打断当前采样，worker 在下一个
+          阶段边界（或当前 prompt 结束后）停下来，已经落盘的镜头保留。
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise HTTPException(404, "任务不存在")
+            if job.status in {"done", "error", "cancelled"}:
+                return job
+            was_running = job.status == "running"
+            job.cancel_requested = True
+            job.status = "cancelled"
+            job.error = "已取消"
+            self._log_to(job)("用户取消任务")
+
+        if was_running:
+            # 打断正在采样/排队的 prompt。用短超时的 client：取消是用户
+            # 在等结果，不能反过来卡 120 秒。
+            client = ComfyClient(self.settings.server, timeout=5.0)
+            try:
+                session.clear_queue(client)
+            except Exception:  # noqa: BLE001 - 取消失败也不该让接口 500
+                pass
+        return job
 
     # -- 提交 ------------------------------------------------------------
 
@@ -363,6 +397,12 @@ class JobManager:
         started = time.time()
         log = self._log_to(job)
 
+        if job.cancel_requested or self._closed:
+            job.status = "cancelled"
+            job.error = "已取消（未开始）"
+            job.seconds = 0.0
+            return
+
         try:
             client = ComfyClient(self.settings.server)
             if not client.ping():
@@ -390,8 +430,16 @@ class JobManager:
                 skip_image=req.skip_image,
                 normalize_lufs=req.normalize_lufs,
                 guard=True,
+                should_stop=lambda: job.cancel_requested or self._closed,
                 log=log,
             )
+
+            # 用户在这一单跑到一半时点了取消：已经落盘的图/视频保留，
+            # 但状态必须停在 cancelled，不能被后面的 done/error 覆盖。
+            if job.cancel_requested or self._closed:
+                job.status = "cancelled"
+                job.error = "已取消"
+                return
 
             if result.prompts is not None:
                 job.prompts = {
@@ -412,8 +460,12 @@ class JobManager:
                 job.status = "error"
                 job.error = result.detail or "生成失败"
         except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
-            job.status = "error"
-            job.error = f"{type(exc).__name__}: {exc}"[:500]
+            if job.cancel_requested or self._closed:
+                job.status = "cancelled"
+                job.error = "已取消"
+            else:
+                job.status = "error"
+                job.error = f"{type(exc).__name__}: {exc}"[:500]
         finally:
             job.seconds = time.time() - started
 
@@ -422,6 +474,12 @@ class JobManager:
         job.status = "running"
         started = time.time()
         log = self._log_to(job)
+
+        if job.cancel_requested or self._closed:
+            job.status = "cancelled"
+            job.error = "已取消（未开始）"
+            job.seconds = 0.0
+            return
 
         def on_scene(index: int, status: str, result) -> None:
             """把单镜进度写回 job.scenes，网页端轮询就能看到实时进度。"""
@@ -462,9 +520,16 @@ class JobManager:
                 height=job.height,
                 style=job.style,
                 normalize_lufs=req.normalize_lufs,
+                should_stop=lambda: job.cancel_requested or self._closed,
                 log=log,
                 on_scene=on_scene,
             )
+
+            if job.cancel_requested or self._closed:
+                # 已出的镜头保留，未跑的放弃，成片不拼。
+                job.status = "cancelled"
+                job.error = "已取消"
+                return
 
             if result.final is not None and result.final.is_file():
                 job.video = result.final.name
@@ -484,8 +549,12 @@ class JobManager:
                 job.status = "error"
                 job.error = result.detail or "生成失败"
         except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
-            job.status = "error"
-            job.error = f"{type(exc).__name__}: {exc}"[:500]
+            if job.cancel_requested or self._closed:
+                job.status = "cancelled"
+                job.error = "已取消"
+            else:
+                job.status = "error"
+                job.error = f"{type(exc).__name__}: {exc}"[:500]
         finally:
             job.seconds = time.time() - started
 
@@ -504,7 +573,30 @@ class JobManager:
         return target
 
     def shutdown(self) -> None:
-        """关掉线程池（应用退出时调用）。"""
+        """服务退出：取消在跑/排队的任务，打断 ComfyUI，再关线程池。
+
+        这一条是补以前的坑：Ctrl+C 只杀掉 web 进程时，已经提交给 ComfyUI
+        的 prompt **不会被取消**，它会继续采样并把显存占着——下一次启动
+        再提交就是两个任务交叠 → OOM / CUDA sticky error。
+        """
+        with self._lock:
+            self._closed = True
+            pending = [
+                job for job in self._jobs.values()
+                if job.status in {"queued", "running"}
+            ]
+            for job in pending:
+                job.cancel_requested = True
+                job.status = "cancelled"
+                job.error = "服务退出，已取消"
+
+        if pending:
+            client = ComfyClient(self.settings.server, timeout=5.0)
+            try:
+                session.clear_queue(client)
+            except Exception:  # noqa: BLE001 - 退出路径上不能再抛
+                pass
+
         self._pool.shutdown(wait=False)
 
 
@@ -672,6 +764,11 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             raise HTTPException(404, "任务不存在")
         return job.snapshot()
 
+    @app.post("/api/clips/{job_id}/cancel")
+    def cancel_clip(job_id: str) -> dict[str, Any]:
+        """取消排队/运行中的任务；已出的镜头保留，不拼成片。"""
+        return manager.cancel(job_id).snapshot()
+
     # -- 多场景 --------------------------------------------------------
 
     @app.post("/api/story/split")
@@ -704,6 +801,10 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
         if job is None:
             raise HTTPException(404, "任务不存在")
         return job.snapshot()
+
+    @app.post("/api/story/{job_id}/cancel")
+    def cancel_story(job_id: str) -> dict[str, Any]:
+        return manager.cancel(job_id).snapshot()
 
     # -- 产物 ----------------------------------------------------------
 
