@@ -15,6 +15,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+#: 风格底座文件目录（``styles/<name>.txt``）。
+#:
+#: 底座**逐字复用**，所以想换个题材就复制一份改，改完存成新文件，
+#: 同一批产物全部指向这一个文件 —— 底座一改全片的调子就跟着变。
+STYLES_DIR = Path(__file__).resolve().parent.parent / "styles"
+
 # --------------------------------------------------------------------------
 # 风格底座（Style Bible）
 # --------------------------------------------------------------------------
@@ -79,3 +87,62 @@ def substitute_pictures(prompt: str, count: int) -> str:
     for index, label in enumerate(picture_labels(count), start=1):
         out = out.replace("{P%d}" % index, label)
     return out
+
+
+# --------------------------------------------------------------------------
+# 底座解析
+# --------------------------------------------------------------------------
+
+#: 底座别名。
+STYLE_DEFAULT = "@default"
+STYLE_NONE = "@none"
+
+
+def resolve_style(name: str | None) -> str | None:
+    """把底座名字解析成底座文本。
+
+    * ``None`` → ``None``（表示「不加底座」）。
+    * ``"@default"`` → 默认武侠底座 :data:`STYLE_BIBLE`。
+    * ``"@none"`` → ``None``（同样是不加底座，但和 ``None`` 语义不同：
+      ``None`` 表示「没指定，调用方自己决定」，``"@none"`` 表示「明确不要底座」）。
+    * ``"cyberpunk"`` → ``styles/cyberpunk.txt``。
+    * ``"styles/foo.txt"`` 或绝对路径 → 直接读那个文件。
+
+    :raises FileNotFoundError: 底座文件不存在。
+    :raises ValueError: 底座别名不认识，或者文件是空的。
+    """
+    if name is None:
+        return None
+    if name == STYLE_DEFAULT:
+        return STYLE_BIBLE
+    if name == STYLE_NONE:
+        return None
+    if name.startswith("@"):
+        raise ValueError(
+            f"未知的风格底座别名：{name}（可用：{STYLE_DEFAULT} / {STYLE_NONE}）"
+        )
+
+    path = Path(name)
+    if not path.is_absolute() and not path.exists():
+        candidate = STYLES_DIR / f"{name}.txt"
+        if candidate.exists():
+            path = candidate
+        else:
+            raise FileNotFoundError(
+                f"风格底座不存在：{name}（也没找到 {candidate}）"
+            )
+    if not path.is_file():
+        raise FileNotFoundError(f"风格底座不存在：{path}")
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        raise ValueError(f"风格底座是空的：{path}")
+    return text
+
+
+def style_label(name: str | None) -> str:
+    """给 CLI 展示用的底座名字。"""
+    if name is None:
+        return STYLE_NONE
+    if name == STYLE_DEFAULT:
+        return STYLE_DEFAULT
+    return name

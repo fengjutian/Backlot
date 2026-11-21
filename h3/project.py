@@ -1,0 +1,258 @@
+"""项目（Project）：一条可复现的短片。
+
+**和 :mod:`h3.plan` 的区别**
+-------------------------
+:mod:`h3.plan` 是一条**线性**流水线：5 张资产底图 → 10 张分镜图 → 10 段视频 →
+装配。每个分镜**独立**生成，靠参考图（资产）保持人物一致。
+
+项目是**接力**流水线：镜 N 的**视频末帧**抽成 PNG，作为镜 N+1 的唯一参考图。
+于是人物长相、服装、场景布局、灯光色温在镜与镜之间天然连贯，
+而不是每镜重掷一次。
+
+两条路线都留着：
+``h3 gen assets / gen shots / gen video / assemble`` 走 plan 那条，
+``h3 project run`` 走接力这条。
+
+**项目文件**
+------------
+一个项目是 ``h3/projects/<name>.py``，模块里暴露一个 :class:`Project`::
+
+    from h3.project import Project, ProjectShot
+
+    PROJECT = Project(
+        name="demo",
+        title="示例",
+        shots=(
+            ProjectShot(id="S01", title="起", core="...", frames=39),
+            ...
+        ),
+    )
+
+用 Python 模块而不是 JSON，是为了能在项目文件里写清楚每一镜的设计意图
+（为什么用这个机位、为什么这一镜要拉长）—— 那些注释比参数本身更值钱。
+
+**帧数**
+--------
+必须落在 ``17k+5`` 网格上（5 / 22 / 39 / 56 / 73 / 90...），24fps。
+39 帧 = 1.63 秒，是快切节奏的常用单位。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import prompts as prompts_mod
+
+#: 项目文件所在目录
+PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
+
+#: 风格底座文件所在目录（项目里的 ``style="cyberpunk"`` 指向
+#: ``styles/cyberpunk.txt``）
+STYLES_DIR = prompts_mod.STYLES_DIR
+
+#: 默认帧率
+FPS = 24
+
+#: 帧数网格：17k+5
+FRAME_GRID_STEP = 17
+FRAME_GRID_BASE = 5
+
+
+def valid_frames(frames: int) -> bool:
+    """帧数是否落在 ``17k+5`` 网格上。"""
+    return frames >= FRAME_GRID_BASE and (frames - FRAME_GRID_BASE) % FRAME_GRID_STEP == 0
+
+
+@dataclass(frozen=True)
+class ProjectShot:
+    """项目里的一个镜头。
+
+    :param core: 场景描述（**不要写否定词**）。
+    :param motion: 运动描述。追加在视频段，首帧图不追加。
+    :param sound: 这一镜的环境声。空 = 按关键词自动派生。
+    :param music: 这一镜的非叙事配乐（写进 ``non_diegetic_music``）。
+    :param refs: 参考图。可以是资产 id（``"A1"``），也可以是 ``"prev"``
+        表示接力上一镜的末帧。
+    :param style: 覆盖项目级风格底座的名字。``None`` = 用项目级的。
+    :param video_prompt: 完全覆盖视频提示词。给了就原样使用，
+        ``{P1}`` **不会**被替换成 ``<Picture 1>``，要自己写。
+    """
+
+    id: str
+    title: str
+    core: str
+    frames: int = 39
+    width: int = 2048
+    height: int = 864
+    motion: str = ""
+    sound: str = ""
+    music: str = ""
+    seed: int | None = None
+    refs: tuple[str, ...] = ()
+    style: str | None = None
+    video_prompt: str | None = None
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if not valid_frames(self.frames):
+            raise ValueError(
+                f"镜 {self.id} 的帧数 {self.frames} 不在 17k+5 网格上"
+                f"（5/22/39/56/73...）"
+            )
+        if not self.core.strip():
+            raise ValueError(f"镜 {self.id} 的场景描述不能为空")
+
+    @property
+    def duration(self) -> float:
+        """这一镜的时长（秒）。"""
+        return round(self.frames / FPS, 3)
+
+    @property
+    def relays(self) -> bool:
+        """是否从上一镜末帧接力。"""
+        return "prev" in self.refs
+
+    @property
+    def asset_refs(self) -> tuple[str, ...]:
+        """引用资产的 id（``prev`` 除外）。"""
+        return tuple(r for r in self.refs if r != "prev")
+
+
+@dataclass(frozen=True)
+class Project:
+    """一条短片。
+
+    :param style: 风格底座名字（``styles/<name>.txt``）。``None`` = 用默认底座。
+    :param asset_refs: 本项目用到的资产 id。运行时会去 ``work/assets/`` 找。
+    :param target_lufs: 成片的目标响度。``0`` = 不处理。
+    """
+
+    name: str
+    title: str
+    shots: tuple[ProjectShot, ...] = field(default_factory=tuple)
+    style: str | None = None
+    asset_refs: tuple[str, ...] = ()
+    target_lufs: float = -20.0
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.shots:
+            raise ValueError(f"项目 {self.name} 没有任何镜头")
+        seen: set[str] = set()
+        for shot in self.shots:
+            if shot.id in seen:
+                raise ValueError(f"项目 {self.name} 里镜 id 重复：{shot.id}")
+            seen.add(shot.id)
+
+    @property
+    def duration(self) -> float:
+        """整片时长（秒）。"""
+        return round(sum(s.duration for s in self.shots), 3)
+
+    @property
+    def total_frames(self) -> int:
+        return sum(s.frames for s in self.shots)
+
+    def shot(self, shot_id: str) -> ProjectShot | None:
+        for s in self.shots:
+            if s.id == shot_id:
+                return s
+        return None
+
+    def timeline(self) -> list[tuple[float, float, ProjectShot]]:
+        """返回 ``(起点秒, 终点秒, 镜头)`` 列表。"""
+        out = []
+        t = 0.0
+        for shot in self.shots:
+            out.append((round(t, 3), round(t + shot.duration, 3), shot))
+            t += shot.duration
+        return out
+
+
+# --------------------------------------------------------------------------
+# 风格底座
+# --------------------------------------------------------------------------
+
+
+def resolve_style(name: str | None) -> str | None:
+    """把风格底座名字解析成底座文本。
+
+    见 :func:`h3.prompts.resolve_style`——``@default`` 是默认武侠底座，
+    ``@none`` 是明确不要底座，名字指向 ``styles/<name>.txt``，
+    路径则直接读那个文件。
+    """
+    return prompts_mod.resolve_style(name)
+
+
+def style_label(name: str | None) -> str:
+    """给 CLI 展示用的底座名字。"""
+    return prompts_mod.style_label(name)
+
+
+# --------------------------------------------------------------------------
+# 加载
+# --------------------------------------------------------------------------
+
+
+def _normalize(name: str) -> str:
+    """项目名归一：``dragon-inn`` 和 ``dragon_inn`` 视为同一个。"""
+    return name.replace("-", "_").strip().lower()
+
+
+def list_projects() -> list[str]:
+    """列出所有项目名（不含下划线开头的）。"""
+    if not PROJECTS_DIR.is_dir():
+        return []
+    return sorted(
+        p.stem for p in PROJECTS_DIR.glob("*.py")
+        if not p.stem.startswith("_")
+    )
+
+
+def _find_project_file(name: str) -> Path:
+    """按名字找项目文件，允许 ``-`` / ``_`` 混写。"""
+    if "/" in name or "\\" in name or name.startswith("."):
+        raise ValueError(f"非法的项目名：{name}")
+    exact = PROJECTS_DIR / f"{name}.py"
+    if exact.is_file():
+        return exact
+    target = _normalize(name)
+    for candidate in PROJECTS_DIR.glob("*.py"):
+        if candidate.stem.startswith("_"):
+            continue
+        if _normalize(candidate.stem) == target:
+            return candidate
+    raise FileNotFoundError(f"项目不存在：{name}（{PROJECTS_DIR}）")
+
+
+def load_project(name: str) -> Project:
+    """按名字加载一个项目。
+
+    :raises FileNotFoundError: 找不到项目文件。
+    :raises ValueError: 项目文件里没有 ``PROJECT``，或者它不是一个 Project。
+    """
+    path = _find_project_file(name)
+
+    spec = importlib.util.spec_from_file_location(
+        f"h3.projects.{path.stem}", path
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError(f"项目文件加载失败：{path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    project = getattr(module, "PROJECT", None)
+    if project is None:
+        raise ValueError(f"项目文件里没有 PROJECT：{path}")
+    if not isinstance(project, Project):
+        raise ValueError(
+            f"{path} 里的 PROJECT 不是 h3.project.Project，"
+            f"实际是 {type(project).__name__}"
+        )
+    if _normalize(project.name) != _normalize(path.stem):
+        raise ValueError(
+            f"项目名不一致：文件叫 {path.stem}.py，但 PROJECT.name 是 {project.name}"
+        )
+    return project

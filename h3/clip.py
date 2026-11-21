@@ -67,6 +67,13 @@ CLIP_FRAMES = 73
 #: 视频提示词的固定头部，和 :mod:`h3.plan` 里各镜头的写法保持同构。
 _VIDEO_HEADER = "Live-action 1970s King Hu wuxia film on 35mm Eastmancolor film."
 
+#: :data:`_VIDEO_HEADER` 的公开别名。
+#:
+#: 拼自定义视频提示词（比如给某几镜加配乐）时要用到它——模板里那句
+#: ``", no music."`` 和 ``non_diegetic_music: N/A`` 是写死的，
+#: 绕开模板的办法是传 ``video_prompt=``，而那条路要自己拼整个头部。
+VIDEO_HEADER = _VIDEO_HEADER
+
 #: 场景关键词 → 音效片段。命中即累加。
 #:
 #: 中文和英文都认，因为用户写提示词可能是任意一种语言。

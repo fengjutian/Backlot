@@ -89,11 +89,16 @@ minimax-h3/
 │   ├── console.py                  控制台输出编码自适应（中文 Windows 不乱码）
 │   ├── clip.py                     旁路入口：给一句提示词就出一段带音效的视频
 │   ├── storyboard.py               旁路入口：给一段故事自动拆分镜并串成一条
+│   ├── project.py                  项目数据模型（Project / ProjectShot）+ 加载器
+│   ├── project_runner.py           项目运行器：末帧接力 / 显存守卫 / 声音分层 / 拼接
+│   ├── projects/                   项目实例（每个项目一个 .py，如 dragon_inn.py）
 │   ├── doctor.py                   环境体检
 │   ├── cli.py                      命令行入口
 │   └── web/                        FastAPI 输入页（可选依赖，见下）
+├── styles/                         风格底座文件（逐字复用，一批产物共用一份）
+│   └── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          338 项 pytest 回归测试
+└── tests/                          391 项 pytest 回归测试
 ```
 
 ---
@@ -169,6 +174,46 @@ python -m h3 story "竹林深处，斗笠剑客独自伫立，极远景。然后
 **实机记录（4 场景，2026-11-19）**：整条 817.8 s，成片 12.2 s / 1216×512 /
 带音轨 / -20.15 LUFS。网页端的「多场景」模式先给「拆分预览」——
 拆分结果、每镜景别 / 运动 / 音效和预计耗时摊开给你看，再决定要不要开跑。
+
+### 项目模式：`h3 project` —— 末帧接力的多镜短片
+
+`h3 plan` 要求把资产、分镜、时轴**全部写死**，`h3 story` 又只能给一段叙述、
+由规则表替你拆镜。真要拍**一条戏**（人物必须始终是同一个人），
+两条都不够用——`h3 project` 补的就是这一层。
+
+```powershell
+python -m h3 project list                      # 有哪些项目
+python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
+python -m h3 -v project run dragon-inn         # 跑
+python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
+```
+
+**它和 `h3 plan` 的根本区别在参考图的来源**：
+
+| | `h3 plan`（`h3 gen`） | `h3 project` |
+| --- | --- | --- |
+| 参考图 | 资产底图，每镜独立挂 | **上一镜的视频末帧** |
+| 人物一致性 | 靠参考图锚定，实测会换脸换装 | 靠接力锚定，天然连贯 |
+
+龙门客栈第一版（8 镜各自独立生成）量化之后：5 镜帧间差异 < 2.0（静帧级），
+人物在镜与镜之间换脸换装，主体 RGB 均值从 170 漂到 93——读起来就是幻灯片。
+换成末帧接力后：平均帧间差异 3.52 → **5.86**，静帧级镜头 **5/8 → 0/7**，
+逐镜色调漂移收到逐通道 < 7。
+
+**项目文件是 Python 模块**（`h3/projects/<name>.py`），不是 JSON——
+为了能在文件里写清楚每一镜的设计意图（为什么用这个机位、为什么这一镜要拉长），
+那些注释比参数本身更值钱。
+
+**运行器把踩过的坑都固化了**（`h3/project_runner.py`）：末帧接力、
+显存守卫（就绪 = 队列空 **且** 空闲显存 ≥ 2.5 GiB，ComfyUI 不会主动卸载模型）、
+队列清理（客户端被 kill 提交的 prompt 不会取消）、失败重试、
+CUDA 粘滞错误探测（进程还活着但 `/system_stats` 报 500 → 必须重启进程）、
+每镜声音分层、成片整体单增益响度归一化。
+
+**空镜必须断开接力**——零参考图 + 换 `styles/no-figures-wuxia.txt` 底座 +
+描述里一个「人」字都不提。默认底座那句
+`Peking opera inspired stylized martial poses` 是**人物激活器**，
+H3-Image 又没有负向通道，少一样就会在空镜里冒出做京剧姿势的人。
 
 ---
 

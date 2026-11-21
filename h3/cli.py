@@ -27,7 +27,9 @@ from . import assemble as assemble_mod
 from . import clip as clip_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
-from . import graphs, plan, runner
+from . import graphs, plan, prompts as prompts_mod, runner
+from . import project as project_mod
+from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
 from .client import ComfyClient, ComfyError
 from .config import MODELS, MODEL_PE, Settings
@@ -100,6 +102,20 @@ def _video_lora(choice: str) -> str | None:
             f"未知的 --video-lora 取值 {choice!r}，"
             f"可选：{', '.join(VIDEO_LORA_CHOICES)}"
         ) from None
+
+
+def _style_from_args(args: argparse.Namespace) -> str | None:
+    """把 ``--style`` 解析成底座文本。
+
+    没写 ``--style`` → 默认武侠底座。
+    ``--style @none`` → 不加底座（``None``）。
+    ``--style cyberpunk`` → ``styles/cyberpunk.txt``。
+    ``--style styles/foo.txt`` 或绝对路径 → 直接读那个文件。
+    """
+    raw = getattr(args, "style", None)
+    if raw is None:
+        return prompts_mod.STYLE_BIBLE
+    return prompts_mod.resolve_style(raw)
 
 
 # --------------------------------------------------------------------------
@@ -259,11 +275,19 @@ def cmd_clip(args: argparse.Namespace) -> int:
     name = args.name or clip_mod.slugify(core)
     refs = [Path(p) for p in (args.ref or [])]
 
+    try:
+        style = _style_from_args(args)
+    except (ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
     _echo(f"提示词: {core}")
     _echo(f"片段名: {name}   帧数: {args.frames}   种子: "
           f"{args.seed if args.seed is not None else clip_mod.derive_seed(core)}")
     if refs:
         _echo(f"参考图: {', '.join(str(r) for r in refs)}")
+    if args.style:
+        _echo(f"风格底座: {args.style}")
     _echo("")
 
     try:
@@ -277,6 +301,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
             motion=args.motion,
             video_prompt=args.video_prompt,
             soundscape=args.sound,
+            style=style,
             width=args.width,
             height=args.height,
             steps=args.video_steps,
@@ -329,8 +354,16 @@ def cmd_story(args: argparse.Namespace) -> int:
     name = args.name or storyboard_mod.story_slug(core)
     refs = [Path(p) for p in (args.ref or [])]
 
+    try:
+        style = _style_from_args(args)
+    except (ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
     _echo(f"故事: {core}")
     _echo(f"片名: {name}   帧数: {args.frames}   场景上限: {limit}")
+    if args.style:
+        _echo(f"风格底座: {args.style}")
 
     # 先把拆分结果摊开给人看——这一下就决定了要烧几十分钟，
     # 看不到就没法判断值不值。
@@ -367,6 +400,7 @@ def cmd_story(args: argparse.Namespace) -> int:
             skip_image=args.skip_image,
             dry_run=True,
             normalize_lufs=args.normalize_lufs,
+            style=style,
             steps=args.video_steps,
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
@@ -392,6 +426,7 @@ def cmd_story(args: argparse.Namespace) -> int:
             height=args.height,
             skip_image=args.skip_image,
             normalize_lufs=args.normalize_lufs,
+            style=style,
             steps=args.video_steps,
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
@@ -421,6 +456,112 @@ def cmd_story(args: argparse.Namespace) -> int:
         _echo(f"  成片响度归一化 +{result.audio_gain_db:.1f} dB")
     _echo(f"  用时 {result.seconds:.1f}s  {result.detail}")
     return 0
+
+
+def cmd_project_list(args: argparse.Namespace) -> int:
+    """``h3 project list`` —— 列出所有项目。"""
+    names = project_mod.list_projects()
+    if not names:
+        _echo("还没有项目。项目文件放在 h3/projects/<name>.py，"
+              "模块里暴露一个 PROJECT。")
+        return 1
+
+    _echo(f"{'项目':<16}{'片名':<34}{'镜头':<8}{'时长':<9}底座")
+    _echo("-" * 96)
+    for name in names:
+        try:
+            project = project_mod.load_project(name)
+        except (FileNotFoundError, ValueError) as exc:
+            _echo(f"{name:<16}加载失败：{exc}")
+            continue
+        _echo(f"{project.name:<16}{project.title[:32]:<34}"
+              f"{len(project.shots):<8}{project.duration:<9.2f}"
+              f"{project_mod.style_label(project.style)}")
+    return 0
+
+
+def cmd_project_show(args: argparse.Namespace) -> int:
+    """``h3 project show <name>`` —— 摊开一个项目的分镜、时轴和提示词。"""
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    _echo("=" * 78)
+    _echo(f"《{project.title}》")
+    _echo("=" * 78)
+    _echo(f"  项目名   {project.name}")
+    _echo(f"  镜头     {len(project.shots)}")
+    _echo(f"  总帧数   {project.total_frames}（{project.duration:.2f}s @ {project_mod.FPS}fps）")
+    _echo(f"  底座     {project_mod.style_label(project.style)}")
+    _echo(f"  响度目标 {project.target_lufs or '不处理'} LUFS")
+    if project.note:
+        _echo("")
+        _echo(project.note)
+
+    _echo("")
+    _echo(f"  {'#':<4}{'ID':<6}{'片名':<22}{'时码':<18}{'帧':<5}{'参考':<12}备注")
+    for index, (start, end, shot) in enumerate(project.timeline(), start=1):
+        refs = ", ".join(shot.refs) or "-"
+        timecode = f"{start:05.1f}-{end:05.1f}s"
+        note = shot.note.splitlines()[0] if shot.note else ""
+        _echo(f"  {index:<4}{shot.id:<6}{shot.title[:20]:<22}{timecode:<18}"
+              f"{shot.frames:<5}{refs:<12}{note}")
+
+    if args.prompts:
+        _echo("")
+        for index, (_, _, shot) in enumerate(project.timeline(), start=1):
+            _echo("-" * 78)
+            _echo(f"[{index}] {shot.id} · {shot.title}")
+            _echo(f"  场景：{shot.core}")
+            if shot.motion:
+                _echo(f"  运动：{shot.motion}")
+            if shot.sound:
+                _echo(f"  音效：{shot.sound}")
+            if shot.music:
+                _echo(f"  配乐：{shot.music}")
+    return 0
+
+
+def cmd_project_run(args: argparse.Namespace) -> int:
+    """``h3 project run <name>`` —— 按接力模式跑一个项目。"""
+    settings = _settings_from_args(args)
+    settings.ensure_dirs()
+
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    log = _make_logger(args.verbose)
+    client = _client(settings)
+
+    try:
+        result = project_runner_mod.run_project(
+            client, settings, project,
+            start=args.start,
+            limit=args.limit,
+            out_name=args.out,
+            retries=args.retries,
+            dry_run=args.dry_run,
+            assemble=not args.no_assemble,
+            log=log,
+        )
+    except (ComfyError, ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    _echo("")
+    _echo(f"完成: {project.title}")
+    for shot in result.shots:
+        mark = "OK " if shot.ok else "失败"
+        _echo(f"  {mark} {shot.id}  {shot.message}")
+    if result.video:
+        _echo(f"  成片   {result.video}")
+    _echo(f"  用时 {result.seconds:.1f}s")
+    return 0 if result.ok or args.dry_run else 1
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -732,6 +873,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="额外的运动描述，只进视频段，不进首帧图")
     p.add_argument("--sound", help="音效描述（默认按场景关键词自动派生）")
     p.add_argument("--video-prompt", help="完整视频提示词（给了就原样使用，不再拼装）")
+    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
+                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
     p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
                    help="首帧图宽度（32 的倍数）")
     p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
@@ -772,6 +915,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="首帧图高度（32 的倍数）")
     p.add_argument("--skip-image", action="store_true",
                    help="跳过首帧图，直接用已存在的 <name>-NN.png 出视频")
+    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
+                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
     p.add_argument("--normalize-lufs", type=float, default=storyboard_mod.DEFAULT_STORY_LUFS,
                    help=f"成片目标响度（LUFS）。默认 {storyboard_mod.DEFAULT_STORY_LUFS}"
                         "（和 h3 assemble 的成片一致）；0 = 不处理")
@@ -786,6 +931,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--video-sigma-shift", action="store_true",
                    help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）")
     p.set_defaults(func=cmd_story)
+
+    p = sub.add_parser(
+        "project", parents=[common],
+        help="项目模式：末帧接力的多镜短片（h3/projects/<name>.py）",
+    )
+    project_sub = p.add_subparsers(dest="project_command", required=True)
+
+    pp = project_sub.add_parser("list", help="列出所有项目")
+    pp.set_defaults(func=cmd_project_list)
+
+    pp = project_sub.add_parser("show", help="摊开一个项目的分镜与提示词")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--prompts", action="store_true", help="连每镜的场景/运动/音效一起打出来")
+    pp.set_defaults(func=cmd_project_show)
+
+    pp = project_sub.add_parser("run", help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--from", dest="start", type=int, default=1,
+                    help="从第几镜开始（1 起）。断点续跑用")
+    pp.add_argument("--limit", type=int, default=0,
+                    help="只跑前 N 镜。0=全部")
+    pp.add_argument("--out", help="成片名前缀（默认用项目名）")
+    pp.add_argument("--retries", type=int, default=3,
+                    help="单镜失败重试次数（重试前会清队列 + 卸显存）")
+    pp.add_argument("--no-assemble", action="store_true", help="只出片段，不拼成片")
+    pp.add_argument("--dry-run", action="store_true", help="只打印每镜的提示词，不提交")
+    pp.set_defaults(func=cmd_project_run)
 
     p = sub.add_parser(
         "web", parents=[common],

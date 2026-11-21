@@ -503,6 +503,7 @@ def run_story(
     skip_image: bool = False,
     dry_run: bool = False,
     normalize_lufs: float = DEFAULT_STORY_LUFS,
+    style: str | None = clip_mod.prompts.STYLE_BIBLE,
     steps: int = graphs.VIDEO_SAMPLER["steps"],
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
@@ -521,6 +522,8 @@ def run_story(
         归一化只作用于**拼接后的成片**，不逐镜做——逐镜拉平会把镜与镜之间
         原本的强弱对比（风声 vs 刀鸣）抹掉。
     :param dry_run: 只打印每镜的 API 图，不提交、不拼接。
+    :param style: 风格底座。``None`` = 不加底座；默认是 :data:`h3.prompts.STYLE_BIBLE`。
+        换题材时用 :func:`h3.prompts.resolve_style` 读 ``styles/<name>.txt``。
     :param on_scene: 进度回调 ``(index, status, SceneResult)``。
         状态是 ``running`` / ``done`` / ``error``。网页端靠它实时刷新分镜进度。
     """
@@ -550,6 +553,7 @@ def run_story(
                 seed=None if seed is None else seed + scene.index * 977,
                 motion=scene.motion,
                 soundscape=scene.soundscape,
+                style=style,
                 width=width,
                 height=height,
                 steps=steps,

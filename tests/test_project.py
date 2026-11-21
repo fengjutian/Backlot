@@ -1,0 +1,390 @@
+"""项目机制（``h3 project``）的测试。
+
+项目是**接力**流水线：镜 N 的视频末帧当镜 N+1 的唯一参考图。
+这条链路上真正会翻车的地方有五处，这里逐个钉死：
+
+1. **帧数必须落在 17k+5 网格** —— 越界直接被模型拒绝。
+2. **底座解析** —— ``@default`` / ``@none`` / ``styles/`` 里的名字 / 路径。
+3. **接力链的完整性** —— 除了第一镜，每镜都得声明 ``"prev"``；
+   链尾的空镜必须**断开**（零参考图 + 换底座），否则上一镜末帧会把人带回来。
+4. **底座里的「人物激活器」** —— 默认底座那句
+   ``Peking opera inspired stylized martial poses`` 会把空镜拉出人物，
+   空镜底座必须逐字删掉它、其余一字不动。
+5. **提示词里不能有否定词** —— H3-Image 无负向通道，否定词会正向激活。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from h3 import clip, project, project_runner, prompts
+
+ROOT = Path(__file__).resolve().parent.parent
+
+#: 场景描述专用的否定词检测（和 tests/test_clip.py 同一套）
+NEGATION_PATTERN = re.compile(
+    r"\b(no|not|without|never|avoid|excluded?|absent)\b",
+    re.IGNORECASE,
+)
+
+
+@pytest.fixture(scope="module")
+def dragon():
+    """龙门客栈项目。"""
+    return project.load_project("dragon-inn")
+
+
+# --------------------------------------------------------------------------
+# 帧数网格
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("frames", [5, 22, 39, 56, 73, 90, 107])
+def test_valid_frames_on_grid(frames):
+    assert project.valid_frames(frames)
+
+
+@pytest.mark.parametrize("frames", [0, 1, 12, 24, 38, 40, 55, 72, 74, 100])
+def test_invalid_frames_rejected(frames):
+    assert not project.valid_frames(frames)
+
+
+def test_shot_rejects_off_grid_frames():
+    with pytest.raises(ValueError, match="17k\\+5"):
+        project.ProjectShot(id="S01", title="x", core="a scene", frames=40)
+
+
+def test_shot_rejects_empty_core():
+    with pytest.raises(ValueError, match="不能为空"):
+        project.ProjectShot(id="S01", title="x", core="   ")
+
+
+def test_shot_duration():
+    shot = project.ProjectShot(id="S01", title="x", core="a", frames=39)
+    assert shot.duration == pytest.approx(1.625, abs=0.001)
+
+
+# --------------------------------------------------------------------------
+# 底座解析
+# --------------------------------------------------------------------------
+
+
+def test_resolve_style_default_alias():
+    assert prompts.resolve_style("@default") == prompts.STYLE_BIBLE
+
+
+def test_resolve_style_none_alias():
+    """``@none`` 是**明确**不要底座，和 ``None``（没指定）语义不同。"""
+    assert prompts.resolve_style("@none") is None
+    assert prompts.resolve_style(None) is None
+
+
+def test_resolve_style_unknown_alias():
+    with pytest.raises(ValueError, match="别名"):
+        prompts.resolve_style("@nope")
+
+
+def test_resolve_style_missing_file():
+    with pytest.raises(FileNotFoundError):
+        prompts.resolve_style("styles/does-not-exist-xyz")
+
+
+def test_resolve_style_by_name_in_styles_dir():
+    text = prompts.resolve_style("no-figures-wuxia")
+    assert text
+    assert "Peking opera" not in text
+
+
+def test_resolve_style_by_path(tmp_path):
+    path = tmp_path / "base.txt"
+    path.write_text("A very distinctive style bible.\n", encoding="utf-8")
+    assert prompts.resolve_style(str(path)) == "A very distinctive style bible."
+
+
+def test_resolve_style_rejects_empty_file(tmp_path):
+    path = tmp_path / "empty.txt"
+    path.write_text("   \n", encoding="utf-8")
+    with pytest.raises(ValueError, match="空的"):
+        prompts.resolve_style(str(path))
+
+
+def test_no_figures_style_is_bible_minus_the_person_activator():
+    """空镜底座必须**只**删掉人物激活器，其余一字不动。
+
+    多删一个字 = 风格漂移；少删一个 = 空镜里会冒出做京剧姿势的人。
+    """
+    bible = prompts.STYLE_BIBLE
+    activator = "Peking opera inspired stylized martial poses"
+    assert activator in bible
+    text = prompts.resolve_style("no-figures-wuxia")
+    expected = bible.replace(", " + activator + ".", ".")
+    assert text == expected.strip()
+    assert activator not in text
+
+
+# --------------------------------------------------------------------------
+# 项目加载
+# --------------------------------------------------------------------------
+
+
+def test_list_projects_finds_dragon_inn():
+    assert "dragon_inn" in project.list_projects()
+
+
+def test_load_project_by_normalized_name(dragon):
+    """``dragon-inn`` 和 ``dragon_inn`` 是同一个项目。"""
+    assert project.load_project("dragon_inn").name == dragon.name
+
+
+def test_load_project_missing():
+    with pytest.raises(FileNotFoundError):
+        project.load_project("no-such-project")
+
+
+def test_load_project_rejects_path_traversal():
+    with pytest.raises(ValueError):
+        project.load_project("../etc/passwd")
+
+
+def test_project_shot_ids_unique(dragon):
+    ids = [s.id for s in dragon.shots]
+    assert len(ids) == len(set(ids))
+
+
+def test_project_rejects_duplicate_shot_ids():
+    shot = project.ProjectShot(id="S01", title="a", core="a")
+    with pytest.raises(ValueError, match="重复"):
+        project.Project(name="x", title="x", shots=(shot, shot))
+
+
+def test_project_rejects_empty():
+    with pytest.raises(ValueError, match="没有任何镜头"):
+        project.Project(name="x", title="x", shots=())
+
+
+def test_project_duration_and_timeline(dragon):
+    assert dragon.total_frames == sum(s.frames for s in dragon.shots)
+    assert dragon.duration == pytest.approx(dragon.total_frames / project.FPS, abs=0.001)
+    timeline = dragon.timeline()
+    assert len(timeline) == len(dragon.shots)
+    assert timeline[0][0] == 0.0
+    for (s0, e0, shot), (s1, _e1, _n) in zip(timeline, timeline[1:]):
+        assert e0 == pytest.approx(s1, abs=0.001)
+        assert e0 - s0 == pytest.approx(shot.duration, abs=0.001)
+
+
+# --------------------------------------------------------------------------
+# 接力链
+# --------------------------------------------------------------------------
+
+
+def test_first_shot_uses_asset_not_relay(dragon):
+    """第一镜必须挂资产，不能挂 ``prev``（没有上一镜可接）。"""
+    first = dragon.shots[0]
+    assert first.refs and "prev" not in first.refs
+    assert not first.relays
+    assert first.asset_refs
+
+
+def test_middle_shots_relay(dragon):
+    """除了第一镜，每一镜都应该接力。"""
+    for shot in dragon.shots[1:-1]:
+        assert shot.relays, f"{shot.id} 没有接力"
+
+
+def test_last_shot_breaks_the_chain(dragon):
+    """链尾的空镜必须**断开**：零参考图 + 换底座。
+
+    上一镜末帧里有人，不接就一定会把人带回来。
+    """
+    last = dragon.shots[-1]
+    assert last.refs == ()
+    assert not last.relays
+    assert last.style == "no-figures-wuxia"
+
+
+def test_no_figures_style_resolves():
+    assert project.resolve_style("no-figures-wuxia") is not None
+
+
+def test_continuity_phrase_present(dragon):
+    """接力只锚定「画面里有这个人」，不写这句模型会重新决定她穿什么。"""
+    phrase = "the same costume and the same firelight as the previous shot"
+    texts = [s.core for s in dragon.shots]
+    assert any(phrase in t for t in texts), "接力链里没有连续性声明"
+
+
+def test_empty_shot_mentions_no_body_parts(dragon):
+    """空镜里连「人」和身体部件都不能提——H3-Image 没有负向通道。
+
+    按**单词**匹配——``handles``（刀柄）里含 ``hand``，那是器物不是人。
+    """
+    last = dragon.shots[-1]
+    banned = ["man", "woman", "person", "people", "body", "hand", "face",
+              "figure", "silhouette", "shadow", "figure"]
+    low = last.core.lower()
+    offenders = [w for w in banned if re.search(rf"\b{w}\b", low)]
+    assert not offenders, f"空镜描述里出现了人物相关词：{offenders}"
+
+
+def test_empty_shot_weapons_are_dropped_not_lying_crossed(dragon):
+    """「描述一件武器」就会顺手画出拿着它的人。"""
+    last = dragon.shots[-1]
+    assert "dropped" in last.core
+    assert "lying crossed" not in last.core
+
+
+# --------------------------------------------------------------------------
+# 否定词铁律
+# --------------------------------------------------------------------------
+
+
+def test_no_shot_core_contains_negation(dragon):
+    """场景描述里不能出现否定词——H3-Image 无负向通道。"""
+    offenders = []
+    for shot in dragon.shots:
+        found = NEGATION_PATTERN.findall(shot.core)
+        if found:
+            offenders.append(f"{shot.id}: {found}")
+    assert not offenders, "场景描述里出现否定词：\n  " + "\n  ".join(offenders)
+
+
+def test_shot_motion_contains_no_negation(dragon):
+    """运动描述也是描述——否定词同样会反向激活。"""
+    offenders = []
+    for shot in dragon.shots:
+        found = NEGATION_PATTERN.findall(shot.motion)
+        if found:
+            offenders.append(f"{shot.id}: {found}")
+    assert not offenders, "运动描述里出现否定词：\n  " + "\n  ".join(offenders)
+
+
+def test_style_bible_negations_are_allowed():
+    """底座里的 ``no CGI`` / ``not anime`` 是**风格排除**，合法。"""
+    assert "no CGI" in prompts.STYLE_BIBLE
+    assert "not anime" in prompts.STYLE_BIBLE
+
+
+# --------------------------------------------------------------------------
+# 视频提示词
+# --------------------------------------------------------------------------
+
+
+def test_build_video_prompt_keeps_music():
+    """模板把 ``no music.`` 和 ``non_diegetic_music: N/A`` 写死了，
+    所以要配乐只能自己拼。"""
+    text = project_runner.build_video_prompt(
+        3, "a woman raises a sword", "wind and blade ring", "a low erhu drone"
+    )
+    assert "integrated_multimodal_description: [Shot 3]" in text
+    assert "overall_soundscape: wind and blade ring." in text
+    assert "non_diegetic_music: a low erhu drone." in text
+    assert "no music" not in text
+    assert "non_diegetic_music: N/A" not in text
+
+
+def test_build_video_prompt_substitutes_picture_placeholders():
+    """``video_prompt=`` 那条路**跳过** ``substitute_pictures``，
+    所以 ``{P1}`` 必须自己换成 ``<Picture 1>``。"""
+    text = project_runner.build_video_prompt(1, "the same woman from {P1}", "", "")
+    assert "<Picture 1>" in text
+    assert "{P1}" not in text
+
+
+def test_shot_video_prompt_none_without_sound_or_music():
+    shot = project.ProjectShot(id="S01", title="x", core="a scene")
+    assert project_runner.shot_video_prompt(shot, 1) is None
+
+
+def test_shot_video_prompt_uses_motion():
+    shot = project.ProjectShot(
+        id="S01", title="x", core="a scene", motion="the camera pushes in",
+        music="a drum pulse",
+    )
+    text = project_runner.shot_video_prompt(shot, 2)
+    assert text is not None
+    assert "a scene, the camera pushes in" in text
+    assert "[Shot 2]" in text
+
+
+def test_shot_video_prompt_override_is_verbatim():
+    """给了 ``video_prompt`` 就原样使用，一个字都不动。"""
+    shot = project.ProjectShot(
+        id="S01", title="x", core="a", video_prompt="EXACTLY THIS",
+    )
+    assert project_runner.shot_video_prompt(shot, 1) == "EXACTLY THIS"
+
+
+# --------------------------------------------------------------------------
+# 首帧图提示词
+# --------------------------------------------------------------------------
+
+
+def test_shot_image_prompt_has_one_picture_slot(dragon):
+    """挂一张参考图时，``{P1}`` 要变成 ``<Picture 1>``。"""
+    first = dragon.shots[0]
+    texts = clip.compose_clip_prompts(first.core, refs_count=1)
+    assert "<Picture 1>" in texts.image
+    assert "{P1}" not in texts.image
+
+
+def test_shot_image_prompt_reuses_bible_verbatim(dragon):
+    """底座逐字复用——改一个字全片就飘。"""
+    first = dragon.shots[0]
+    texts = clip.compose_clip_prompts(first.core, refs_count=1)
+    assert prompts.STYLE_BIBLE in texts.image
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+
+def test_cli_project_parser_has_list_show_run():
+    from h3 import cli
+
+    parser = cli.build_parser()
+    args = parser.parse_args(["project", "run", "dragon-inn", "--from", "3"])
+    assert args.command == "project"
+    assert args.project_command == "run"
+    assert args.name == "dragon-inn"
+    assert args.start == 3
+
+
+def test_cli_project_list_runs(capsys):
+    from h3 import cli
+
+    assert cli.main(["project", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "dragon-inn" in out
+
+
+def test_cli_project_show_runs(capsys):
+    from h3 import cli
+
+    assert cli.main(["project", "show", "dragon-inn"]) == 0
+    out = capsys.readouterr().out
+    assert "S01" in out
+    assert "S12" in out
+
+
+def test_cli_project_show_unknown_fails(capsys):
+    from h3 import cli
+
+    assert cli.main(["project", "show", "nope"]) == 1
+    assert "失败" in capsys.readouterr().out
+
+
+def test_cli_style_flag_resolves():
+    from h3 import cli
+
+    parser = cli.build_parser()
+    args = parser.parse_args(["clip", "a scene", "--style", "@none"])
+    assert cli._style_from_args(args) is None
+    args = parser.parse_args(["clip", "a scene"])
+    assert cli._style_from_args(args) == prompts.STYLE_BIBLE
+    args = parser.parse_args(["clip", "a scene", "--style", "no-figures-wuxia"])
+    assert cli._style_from_args(args) == prompts.resolve_style("no-figures-wuxia")
