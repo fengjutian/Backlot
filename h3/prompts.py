@@ -15,41 +15,19 @@
 
 from __future__ import annotations
 
-import os
-import sys
-from pathlib import Path
+from . import styles as style_packs
+from .styles import (
+    STYLE_DEFAULT,
+    STYLE_NONE,
+    SoundRule,
+    StylePack,
+    styles_dir,
+)
 
-PACKAGE_ROOT = Path(__file__).resolve().parent
-PROJECT_ROOT = PACKAGE_ROOT.parent
+PACKAGE_ROOT = style_packs.PACKAGE_ROOT
+PROJECT_ROOT = style_packs.PROJECT_ROOT
 
-
-def styles_dir() -> Path:
-    """风格底座目录。按「用户覆盖 → 仓库 → 包内 → 安装前缀」的顺序找。
-
-    ``pip install .`` 之后仓库根目录不存在，wheel 里的 ``styles/*.txt``
-    会落到 ``sys.prefix/share/h3/styles``（见 pyproject 的 ``data-files``）；
-    开发时则直接用仓库根目录的 ``styles/``，改完立刻生效。
-    也支持 ``H3_STYLES_DIR`` 显式指定（部署时把底座放别处）。
-    """
-    override = os.environ.get("H3_STYLES_DIR")
-    candidates: list[Path] = []
-    if override:
-        candidates.append(Path(override).expanduser())
-    candidates += [
-        PROJECT_ROOT / "styles",          # git 仓库 / 可编辑安装
-        PACKAGE_ROOT / "styles",          # 把底座打进包内时
-        Path(sys.prefix) / "share" / "h3" / "styles",  # wheel data-files
-    ]
-    for candidate in candidates:
-        if candidate.is_dir():
-            return candidate
-    return candidates[0]
-
-
-#: 风格底座文件目录（``styles/<name>.txt``）。
-#:
-#: 底座**逐字复用**，所以想换个题材就复制一份改，改完存成新文件，
-#: 同一批产物全部指向这一个文件 —— 底座一改全片的调子就跟着变。
+#: 风格底座目录（``styles/<name>.txt`` 或 ``styles/<name>/style.toml``）。
 STYLES_DIR = styles_dir()
 
 # --------------------------------------------------------------------------
@@ -74,8 +52,80 @@ STYLE_BIBLE = (
 #: 2.35:1 宽银幕分镜额外追加的这一句
 ANAMORPHIC = "Anamorphic 2.35:1 widescreen cinema framing."
 
+#: 内置武侠风格的视频头部。
+WUXIA_VIDEO_HEADER = (
+    "Live-action 1970s King Hu wuxia film on 35mm Eastmancolor film."
+)
 
-def compose(core: str, *, anamorphic: bool = False, style: str | None = STYLE_BIBLE) -> str:
+#: 内置武侠风格的音效规则（旧 ``clip._SOUND_RULES`` 的正式归属）。
+WUXIA_SOUND_RULES: tuple[SoundRule, ...] = (
+    SoundRule(("竹林", "竹", "bamboo"), "bamboo stalks creaking and dry leaves rustling"),
+    SoundRule(("山", "mountain", "ridge", "cliff", "peak"),
+              "empty mountain wind long through pine needles"),
+    SoundRule(("雨", "rain"), "rain drumming on roof tiles and dripping from eaves"),
+    SoundRule(("水", "河", "溪", "江", "river", "stream", "water", "rain"),
+              "running water over stones"),
+    SoundRule(("火", "fire", "torch", "lantern", "candle"),
+              "fire crackling and a wooden torch hissing"),
+    SoundRule(("夜", "night", "moon", "midnight"),
+              "night insects and a low night wind"),
+    SoundRule(("城", "街", "市", "town", "street", "market"),
+              "distant crowd murmur and wooden clatter"),
+    SoundRule(("马", "horse"), "hooves on packed earth"),
+    SoundRule(("刀", "剑", "sword", "blade"),
+              "a faint metallic ring of a drawn blade"),
+    SoundRule(("楼", "屋", "瓦", "roof", "house", "tower"),
+              "wooden beams creaking underfoot"),
+    SoundRule(("风", "wind"), "a steady hollow wind"),
+)
+
+#: 内置武侠风格的音效兜底。
+WUXIA_DEFAULT_SOUND = "soft wind, faint fabric movement, distant natural ambience"
+
+#: 内置默认风格。默认风格不加产物后缀，保持旧路径不变。
+DEFAULT_STYLE_PACK = StylePack(
+    id="wuxia",
+    title="胡金铨武侠 / 35mm 伊斯曼彩色",
+    description="1970s 台湾武侠、实景自然光、东方式留白",
+    prompt=STYLE_BIBLE,
+    anamorphic=True,
+    video_header=WUXIA_VIDEO_HEADER,
+    default_sound=WUXIA_DEFAULT_SOUND,
+    sound_rules=WUXIA_SOUND_RULES,
+    version="1",
+    builtin=True,
+)
+
+
+def default_style_pack() -> StylePack:
+    """内置默认风格（武侠）。"""
+    return DEFAULT_STYLE_PACK
+
+
+def coerce_style(value: StylePack | str | None) -> StylePack | None:
+    """把库调用方传进来的风格统一成 ``StylePack`` / ``None``。
+
+    **字符串按“正文”处理**（兼容旧库调用）；名字解析请用
+    :func:`resolve_style_pack`——CLI/Web 在入口处做这一步。
+    """
+    if isinstance(value, StylePack):
+        return value
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        return StylePack(id="", title="", prompt=text, version="custom")
+    raise TypeError(f"不支持的 style 类型：{type(value).__name__}")
+
+
+def compose(
+    core: str,
+    *,
+    anamorphic: bool = False,
+    style: StylePack | str | None = STYLE_BIBLE,
+) -> str:
     """把主体描述、宽银幕声明与风格底座拼成最终提示词。
 
     顺序固定为「主体 → 宽银幕 → 风格底座」，与上游工作流的实际拼法一致。
@@ -86,8 +136,9 @@ def compose(core: str, *, anamorphic: bool = False, style: str | None = STYLE_BI
         parts.append(body)
     if anamorphic:
         parts.append(ANAMORPHIC)
-    if style:
-        parts.append(style.strip())
+    text = style.prompt if isinstance(style, StylePack) else style
+    if text:
+        parts.append(text.strip())
     return "\n\n".join(parts)
 
 
@@ -115,51 +166,45 @@ def substitute_pictures(prompt: str, count: int) -> str:
 # --------------------------------------------------------------------------
 # 底座解析
 # --------------------------------------------------------------------------
-
-#: 底座别名。
-STYLE_DEFAULT = "@default"
-STYLE_NONE = "@none"
+# ``STYLE_DEFAULT`` / ``STYLE_NONE`` 从 h3.styles 导入；这里不再重复定义。
 
 
-def resolve_style(name: str | None) -> str | None:
-    """把底座名字解析成底座文本。
+def resolve_style_pack(name: str | None) -> StylePack | None:
+    """把风格名字解析成 :class:`StylePack`。
 
-    * ``None`` → ``None``（表示「不加底座」）。
-    * ``"@default"`` → 默认武侠底座 :data:`STYLE_BIBLE`。
-    * ``"@none"`` → ``None``（同样是不加底座，但和 ``None`` 语义不同：
-      ``None`` 表示「没指定，调用方自己决定」，``"@none"`` 表示「明确不要底座」）。
-    * ``"cyberpunk"`` → ``styles/cyberpunk.txt``。
-    * ``"styles/foo.txt"`` 或绝对路径 → 直接读那个文件。
+    * ``None`` → ``None``（调用方自己决定，不隐式加底座）；
+    * ``"@default"`` → 内置武侠风格 :data:`DEFAULT_STYLE_PACK`；
+    * ``"@none"`` → ``None``（明确不要底座）；
+    * ``"noir-1940s"`` → ``styles/noir-1940s/style.toml``；
+    * ``"cyberpunk"`` → ``styles/cyberpunk.txt``（旧格式）；
+    * 路径 → 目录式或 ``.txt`` 直接读。
 
-    :raises FileNotFoundError: 底座文件不存在。
-    :raises ValueError: 底座别名不认识，或者文件是空的。
+    :raises FileNotFoundError: 风格包不存在。
+    :raises ValueError: 别名不认识，或风格包格式不合法。
     """
     if name is None:
         return None
+    if isinstance(name, StylePack):
+        return name
     if name == STYLE_DEFAULT:
-        return STYLE_BIBLE
+        return DEFAULT_STYLE_PACK
     if name == STYLE_NONE:
         return None
     if name.startswith("@"):
         raise ValueError(
-            f"未知的风格底座别名：{name}（可用：{STYLE_DEFAULT} / {STYLE_NONE}）"
+            f"未知的风格别名：{name}（可用：{STYLE_DEFAULT} / {STYLE_NONE}）"
         )
+    return style_packs.load_style(name)
 
-    path = Path(name)
-    if not path.is_absolute() and not path.exists():
-        candidate = styles_dir() / f"{name}.txt"
-        if candidate.exists():
-            path = candidate
-        else:
-            raise FileNotFoundError(
-                f"风格底座不存在：{name}（也没找到 {candidate}）"
-            )
-    if not path.is_file():
-        raise FileNotFoundError(f"风格底座不存在：{path}")
-    text = path.read_text(encoding="utf-8").strip()
-    if not text:
-        raise ValueError(f"风格底座是空的：{path}")
-    return text
+
+def resolve_style(name: str | None) -> str | None:
+    """把底座名字解析成底座**文本**（兼容旧 API）。
+
+    新代码请优先用 :func:`resolve_style_pack`，这样视频头部/音效/画幅
+    这些元数据才不会丢。
+    """
+    pack = resolve_style_pack(name)
+    return pack.prompt if pack is not None else None
 
 
 def style_label(name: str | None) -> str:

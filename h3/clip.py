@@ -45,9 +45,11 @@ from typing import Callable, Sequence
 from . import assemble as assemble_mod
 from . import degrade as degrade_mod
 from . import graphs, history as history_mod, manifest, prompts, session
+from . import styles as style_packs
 from .client import ComfyClient, ComfyError
 from .config import Settings
 from .runner import make_ref, run_graph
+from .styles import StylePack
 
 # --------------------------------------------------------------------------
 # 常量
@@ -65,35 +67,18 @@ CLIP_VIDEO_RES = (1216, 512)
 #: 默认帧数。73 帧 = 3.04 秒。
 CLIP_FRAMES = 73
 
-#: 视频提示词的固定头部，和 :mod:`h3.plan` 里各镜头的写法保持同构。
-_VIDEO_HEADER = "Live-action 1970s King Hu wuxia film on 35mm Eastmancolor film."
-
-#: :data:`_VIDEO_HEADER` 的公开别名。
-#:
-#: 拼自定义视频提示词（比如给某几镜加配乐）时要用到它——模板里那句
-#: ``", no music."`` 和 ``non_diegetic_music: N/A`` 是写死的，
-#: 绕开模板的办法是传 ``video_prompt=``，而那条路要自己拼整个头部。
+#: 视频提示词的固定头部（内置武侠）。真正的值由风格包提供；
+#: 这两个别名保留给旧脚本/测试。
+_VIDEO_HEADER = prompts.WUXIA_VIDEO_HEADER
 VIDEO_HEADER = _VIDEO_HEADER
 
-#: 场景关键词 → 音效片段。命中即累加。
-#:
-#: 中文和英文都认，因为用户写提示词可能是任意一种语言。
-_SOUND_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("竹林", "竹", "bamboo"), "bamboo stalks creaking and dry leaves rustling"),
-    (("山", "mountain", "ridge", "cliff", "peak"), "empty mountain wind long through pine needles"),
-    (("雨", "rain"), "rain drumming on roof tiles and dripping from eaves"),
-    (("水", "河", "溪", "江", "river", "stream", "water", "rain"), "running water over stones"),
-    (("火", "fire", "torch", "lantern", "candle"), "fire crackling and a wooden torch hissing"),
-    (("夜", "night", "moon", "midnight"), "night insects and a low night wind"),
-    (("城", "街", "市", "town", "street", "market"), "distant crowd murmur and wooden clatter"),
-    (("马", "horse"), "hooves on packed earth"),
-    (("刀", "剑", "sword", "blade"), "a faint metallic ring of a drawn blade"),
-    (("楼", "屋", "瓦", "roof", "house", "tower"), "wooden beams creaking underfoot"),
-    (("风", "wind"), "a steady hollow wind"),
+#: 内置武侠音效规则（旧格式，保留兼容）。
+_SOUND_RULES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
+    (rule.keys, rule.phrase) for rule in prompts.WUXIA_SOUND_RULES
 )
 
-#: 一个都没命中时的兜底音效。
-_DEFAULT_SOUND = "soft wind, faint fabric movement, distant natural ambience"
+#: 内置武侠兜底音效。
+_DEFAULT_SOUND = prompts.WUXIA_DEFAULT_SOUND
 
 #: 名字规整：只留 ASCII 字母数字和短横线，其余换成短横线。
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -116,23 +101,25 @@ def derive_seed(core: str) -> int:
     return int.from_bytes(digest[:4], "big") % 100_000
 
 
-def derive_soundscape(core: str) -> str:
+def derive_soundscape(
+    core: str,
+    style: "StylePack | str | None" = prompts.DEFAULT_STYLE_PACK,
+) -> str:
     """按场景关键词派生 ``overall_soundscape``。
 
-    这里**没有**用 LLM——提示词扩写模型要 6.84 GiB，本项目刻意不装。
-    关键词映射是确定性的、可预期的，也够用。
+    优先用风格包的 ``sound_rules`` / ``default_sound``；风格包没配就回退
+    内置武侠规则，保持旧行为。这里**没有**用 LLM——关键词映射是确定性的。
     """
-    low = core.lower()
-    parts: list[str] = []
-    for keys, phrase in _SOUND_RULES:
-        if any(key in low for key in keys):
-            parts.append(phrase)
+    pack = prompts.coerce_style(style)
+    rules = pack.sound_rules if pack is not None and pack.sound_rules else prompts.WUXIA_SOUND_RULES
+    parts = style_packs.sound_phrase(rules, core)
     if not parts:
-        parts.append(_DEFAULT_SOUND)
-    # 去重但保持顺序
-    seen: set[str] = set()
-    unique = [p for p in parts if not (p in seen or seen.add(p))]
-    return ", ".join(unique)
+        default = (
+            pack.default_sound if pack is not None and pack.default_sound
+            else prompts.WUXIA_DEFAULT_SOUND
+        )
+        parts.append(default)
+    return ", ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -156,7 +143,7 @@ def compose_clip_prompts(
     motion: str = "",
     video_prompt: str | None = None,
     soundscape: str | None = None,
-    style: str | None = prompts.STYLE_BIBLE,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
     shot_index: int = 1,
 ) -> ClipPrompts:
     """把一句场景描述拼成「首帧图提示词 + 视频提示词」。
@@ -167,18 +154,22 @@ def compose_clip_prompts(
         首帧图是静态的，写运动反而会画歪。
     :param video_prompt: 完整视频提示词。给了就**原样使用**，不再拼装。
     :param soundscape: 音效描述。``None`` = 按关键词自动派生。
-    :param style: 风格底座。``None`` = 不加底座（自定义风格时用）。
+    :param style: 风格包（或兼容的底座正文）。``None`` = 不加底座。
     """
     body = core.strip()
     if not body:
         raise ValueError("提示词不能为空")
 
+    pack = prompts.coerce_style(style)
+    anamorphic = pack.anamorphic if pack is not None else True
+    style_text = pack.prompt if pack is not None else None
+
     # 首帧图：主体 + 宽银幕 + 风格底座（与 plan.shot_prompt 同构）
-    image_text = prompts.compose(body, anamorphic=True, style=style)
+    image_text = prompts.compose(body, anamorphic=anamorphic, style=style_text)
     image_text = prompts.substitute_pictures(image_text, refs_count)
 
     if soundscape is None:
-        soundscape = derive_soundscape(body)
+        soundscape = derive_soundscape(body, pack)
     soundscape = soundscape.strip()
 
     if video_prompt:
@@ -192,9 +183,13 @@ def compose_clip_prompts(
         # plan.py 的手写视频提示词是自洽描述、不含占位符；
         # 这里用同一套 <Picture N> 槽位，和首帧图段保持一致。
         scene = prompts.substitute_pictures(scene, refs_count)
+        header = (
+            pack.video_header if pack is not None and pack.video_header
+            else _VIDEO_HEADER
+        )
         video = (
             f"integrated_multimodal_description: [Shot {shot_index}] "
-            f"{_VIDEO_HEADER} {scene}\n\n"
+            f"{header} {scene}\n\n"
             f"overall_soundscape: {soundscape}, no music.\n\n"
             "non_diegetic_music: N/A"
         )
@@ -257,6 +252,8 @@ class ClipResult:
     frames: int = 0
     #: 自动降级用掉的档位（按顺序）。空元组 = 一次都没降。
     degraded: tuple[str, ...] = ()
+    #: 本次生效的风格 id（``@none`` / ``wuxia`` / 自定义 id）。
+    style: str = ""
 
     @property
     def duration(self) -> float:
@@ -293,7 +290,7 @@ def run_clip(
     motion: str = "",
     video_prompt: str | None = None,
     soundscape: str | None = None,
-    style: str | None = prompts.STYLE_BIBLE,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
     width: int = CLIP_IMAGE_RES[0],
     height: int = CLIP_IMAGE_RES[1],
     steps: int = graphs.VIDEO_SAMPLER["steps"],
@@ -343,6 +340,8 @@ def run_clip(
         不再提交后续阶段。
     """
     guard_video = guard if guard_video is None else guard_video
+    style_pack = prompts.coerce_style(style)
+    style_id = style_packs.style_id(style_pack)
     if (frames - 5) % 17 != 0:
         raise ValueError(
             f"帧数必须落在 17k+5 网格上（5/22/39/56/73...），得到 {frames}"
@@ -353,7 +352,7 @@ def run_clip(
     clips_dir.mkdir(parents=True, exist_ok=True)
 
     if should_stop is not None and should_stop():
-        return ClipResult(name=name, ok=False, detail="已取消")
+        return ClipResult(name=name, ok=False, detail="已取消", style=style_id)
 
     seed = derive_seed(core) if seed is None else seed
     base_ref_side = settings.ref_max_side if ref_max_side is None else int(ref_max_side)
@@ -369,7 +368,7 @@ def run_clip(
         motion=motion,
         video_prompt=video_prompt,
         soundscape=soundscape,
-        style=style,
+        style=style_pack,
     )
 
     image_path = clips_dir / f"{name}.png"
@@ -389,6 +388,8 @@ def run_clip(
         "attention": attention,
         "sigma_shift": sigma_shift,
         "turbo_low_vram": turbo_low_vram,
+        "style": style_packs.style_id(style_pack),
+        "style_hash": style_packs.style_hash(style_pack),
         # --skip-image 时视频的输入是磁盘上那张图，它的内容也算输入。
         "image": manifest.file_digest(image_path) if skip_image else "",
         "refs": [(Path(p).name, manifest.file_digest(p)) for p in refs],
@@ -412,6 +413,7 @@ def run_clip(
                 detail=detail,
                 prompts=texts,
                 frames=frames,
+                style=style_id,
             )
 
     #: 实际生效的参数——降级会改它们。成功时要按**实际值**记进历史，
@@ -434,6 +436,7 @@ def run_clip(
             prompts=texts,
             frames=used_frames,
             degraded=tuple(degraded),
+            style=style_id,
         )
 
     # ---- 第一步：首帧图 ----
@@ -501,6 +504,7 @@ def run_clip(
                     ok=True, width=used_width, height=used_height,
                     refs=len(refs), vram_mib=vram_mib,
                     stage=history_mod.STAGE_FIRST_FRAME,
+                    style=style_id,
                 )
                 log(f"  首帧图完成（{elapsed:.1f}s）")
                 break
@@ -517,6 +521,7 @@ def run_clip(
                     ok=False, width=used_width, height=used_height,
                     refs=len(refs), vram_mib=vram_mib,
                     stage=history_mod.STAGE_FIRST_FRAME,
+                    style=style_id,
                 )
                 return _fail(detail)
         if image_only:
@@ -531,6 +536,7 @@ def run_clip(
                 prompts=texts,
                 frames=0,
                 degraded=tuple(degraded),
+                style=style_id,
             )
     elif not image_path.exists() and not dry_run:
         return _fail(f"--skip-image 但 {image_path} 不存在")
@@ -544,6 +550,7 @@ def run_clip(
             detail="跳过首帧图（仅第一阶段）",
             prompts=texts,
             frames=0,
+            style=style_id,
         )
 
     # ---- 第二步：图生视频 ----
@@ -598,6 +605,7 @@ def run_clip(
                 detail="dry-run",
                 prompts=texts,
                 frames=used_frames,
+                style=style_id,
             )
 
         log(f"  生成视频 {name}.mp4（{used_frames} 帧）...")
@@ -622,6 +630,7 @@ def run_clip(
                 ok=False, frames=used_frames,
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
                 stage=history_mod.STAGE_VIDEO,
+                style=style_id,
             )
             return _fail(detail, image=image_path)
 
@@ -636,6 +645,7 @@ def run_clip(
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
                 vram_mib=result.vram_peak_mib,
                 stage=history_mod.STAGE_VIDEO,
+                style=style_id,
             )
             break
         if position == len(video_steps) - 1 or not degrade_mod.is_oom(result.message):
@@ -644,6 +654,7 @@ def run_clip(
                 ok=False, frames=used_frames,
                 width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
                 stage=history_mod.STAGE_VIDEO,
+                style=style_id,
             )
             return _fail(result.message, image=image_path)
 
@@ -671,4 +682,5 @@ def run_clip(
         audio_gain_db=gain,
         frames=used_frames,
         degraded=tuple(degraded),
+        style=style_id,
     )

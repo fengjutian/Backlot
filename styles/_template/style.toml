@@ -1,0 +1,28 @@
+# 复制整个目录为 styles/<your-style>/，再把 id/title/description 改成你的。
+id = "my-style"
+title = "我的风格"
+description = "一句话说明这个风格看起来/听起来像什么"
+version = "1"
+prompt_file = "style.txt"
+
+# 图片提示词是否追加宽银幕声明
+anamorphic = true
+
+# 成片目标（Phase 3 生效，先填也无妨）
+# aspect = 2.35
+# target_lufs = -20.0
+
+# 视频提示词第一行：影片年代/介质/质感。必须和 style.txt 一致。
+video_header = "Live-action 35mm film with natural grain, soft halation and practical light."
+
+# 音效关键词都没命中时的兜底
+default_sound = "soft room tone, faint distant ambience"
+
+# 场景关键词 -> 音效短语；命中即累加
+[[sound_rules]]
+keys = ["雨", "rain"]
+phrase = "rain on the roof and water dripping from the eaves"
+
+[[sound_rules]]
+keys = ["夜", "night"]
+phrase = "night insects and a low steady wind"

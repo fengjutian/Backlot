@@ -109,7 +109,10 @@ minimax-h3/
 │   ├── cli.py                      命令行入口（命令实现）
 │   ├── cli_parser.py               命令行参数定义（从 cli.py 拆出来的纯 argparse）
 │   └── web/                        FastAPI 输入页（可选依赖，见下）
-├── styles/                         风格底座文件（逐字复用，一批产物共用一份）
+├── styles/                         风格包目录
+│   ├── README.md                   风格包编写指南
+│   ├── noir-1940s/                 示例：目录式风格包（style.toml + style.txt）
+│   ├── _template/                  新风格脚手架（不会被 list 收录）
 │   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
 │   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
 ├── scripts/                        setup / download / run / sync 等通用脚本
@@ -319,6 +322,8 @@ H3-Image 又没有负向通道，少一样就会在空镜里冒出做京剧姿�
 | [04 踩坑与排错手册](docs/04_踩坑与排错手册.md) | 出图不对、OOM、闪退、乱码 |
 | [05 本机适配报告](docs/05_本机适配报告.md) | 本机怎么装、内存够不够、多久能跑完 |
 | [06 命令行自动化参考](docs/06_命令行自动化参考.md) | 用 `h3` 跑流水线 |
+| [07 多风格与风格包设计](docs/07_多风格与风格包设计.md) | StylePack / Project 分层、风格包格式、Phase 1 范围 |
+| [styles/README](styles/README.md) | 风格包编写指南（模板、字段、音效、视频头部） |
 | [upstream/00 剧本与视听设计](docs/upstream/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
 | [upstream/01 人物与分镜提示词全表](docs/upstream/01_人物与分镜提示词全表.md) | 上游原始提示词表 |
 

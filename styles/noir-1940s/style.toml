@@ -1,0 +1,40 @@
+id = "noir-1940s"
+title = "1940s Film Noir"
+description = "黑白硬光、雨夜街道、百叶窗阴影、银盐颗粒"
+version = "1"
+prompt_file = "style.txt"
+anamorphic = true
+aspect = 1.375
+target_lufs = -20.0
+
+video_header = "Live-action 1940s American film noir on 35mm black-and-white negative film."
+
+default_sound = "rain on wet asphalt, distant traffic, a low empty room tone"
+
+[[sound_rules]]
+keys = ["雨", "rain", "storm"]
+phrase = "rain hammering the window and water running down the gutter"
+
+[[sound_rules]]
+keys = ["街", "street", "city", "road"]
+phrase = "wet asphalt hiss, distant traffic and a far-off tram bell"
+
+[[sound_rules]]
+keys = ["脚步", "walk", "footstep", "steps"]
+phrase = "slow footsteps on wet pavement echoing between buildings"
+
+[[sound_rules]]
+keys = ["门", "door"]
+phrase = "a heavy door latch clicking open and hinges groaning"
+
+[[sound_rules]]
+keys = ["枪", "gun", "shot"]
+phrase = "a single sharp pistol crack with a long street echo"
+
+[[sound_rules]]
+keys = ["夜", "night"]
+phrase = "night air, a low steady wind and faint electrical hum"
+
+[[sound_rules]]
+keys = ["烟", "cigarette", "smoke"]
+phrase = "a match striking and a slow exhale in the quiet"
