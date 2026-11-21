@@ -104,7 +104,8 @@ minimax-h3/
 │   ├── cli.py                      命令行入口
 │   └── web/                        FastAPI 输入页（可选依赖，见下）
 ├── styles/                         风格底座文件（逐字复用，一批产物共用一份）
-│   └── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
+│   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
+│   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
 ├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
 └── tests/                          479 项 pytest 回归测试
 ```
@@ -222,6 +223,27 @@ CUDA 粘滞错误探测（进程还活着但 `/system_stats` 报 500 → 必须�
 描述里一个「人」字都不提。默认底座那句
 `Peking opera inspired stylized martial poses` 是**人物激活器**，
 H3-Image 又没有负向通道，少一样就会在空镜里冒出做京剧姿势的人。
+
+**8GB 卡上的「启动参数救星组」。** 生图 OOM 的真正爆点不是参考图尺寸，
+而是 `MiniMaxH3ImageConditioning` 节点要申请一块 **6.09 GiB 的连续显存**
+（qwen3vl_32b 视觉编码器），此时显存已被 DiT 占掉 6.51 GiB——
+压参考图、降首帧图分辨率都只压「激活」，压不动这块「权重」，
+所以降级阶梯在这里必然无效。解法是三个 ComfyUI 标志一起上
+（已固化进 `DEFAULT_COMFY_ARGS`）：
+
+```
+--disable-smart-memory --fast-disk --disable-pinned-memory
+```
+
+**三者缺一不可**：只加 `--disable-smart-memory` 虽不 OOM，但权重全回物理内存，
+16 GB 机器的空闲内存掉到 0.27 GiB，单镜跑 10 分钟仍未出图；
+三个齐用则**单镜 7.5 分钟稳出**（首帧图 ~270s + 视频 ~150s + 重启 45s），
+无降级、无重试。细节见 `docs/04` §5.5、`docs/06` §21。
+
+**风格底座现成的有两份**：`styles/no-figures-wuxia.txt`（空镜用，
+去掉人物激活器那句）和 `styles/cyberpunk-blade-runner.txt`
+（《银翼杀手》式 1982 科幻：35mm 变形宽银幕、琥珀配青、雨夜蒸汽、
+镜面湿地反光）。换题材就复制一份改，改完整批产物指向同一个文件。
 
 ---
 

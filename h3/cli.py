@@ -612,7 +612,14 @@ def cmd_project_run(args: argparse.Namespace) -> int:
         return 1
 
     log = _make_logger(args.verbose)
-    client = _client(settings)
+    # ``--restart-each-shot`` 时 ComfyUI 本来就要每镜重启一次，
+    # 所以一开始没起来也无所谓 —— 让运行器去拉起来。
+    if args.restart_each_shot:
+        if not ComfyClient(settings.server).ping():
+            _echo("ComfyUI 没在跑，每镜重启模式会自己拉起来…")
+        client = ComfyClient(settings.server)
+    else:
+        client = _client(settings)
 
     if not args.dry_run:
         forecast = history_mod.forecast_project(settings, project)
@@ -634,6 +641,7 @@ def cmd_project_run(args: argparse.Namespace) -> int:
             retries=args.retries,
             dry_run=args.dry_run,
             assemble=not args.no_assemble,
+            restart_each_shot=args.restart_each_shot,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -1157,6 +1165,10 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--retries", type=int, default=3,
                     help="单镜失败重试次数（重试前会清队列 + 卸显存）")
     pp.add_argument("--no-assemble", action="store_true", help="只出片段，不拼成片")
+    pp.add_argument("--restart-each-shot", action="store_true",
+                    help="每镜之前重启一次 ComfyUI。8GB 卡上实测："
+                         "一个新实例的第一张图能成，之后必 OOM；"
+                         "每镜多约 45 秒换稳定")
     pp.add_argument("--dry-run", action="store_true", help="只打印每镜的提示词，不提交")
     pp.set_defaults(func=cmd_project_run)
 

@@ -33,7 +33,16 @@
 ``work/assets/A4.png``（三名东厂番子三视图）。
 """
 
+import dataclasses
+
 from h3.project import Project, ProjectShot
+
+#: 全片首帧图直接用**视频的原生分辨率** 1216×512。
+#:
+#: 成片本来就是这个尺寸，首帧给到 2048×864 只是白烧显存和时间 ——
+#: 而 8GB 卡上这块最吃紧（采样激活 + VAE 解码）。
+#: 顺带把参考图也压下去：参考图按 VAE 潜空间 token 数参与注意力。
+FIRST_FRAME_RES = (1216, 512)
 
 _SHOTS = (
     ProjectShot(
@@ -238,14 +247,20 @@ _SHOTS = (
         id="S08",
         title="俯视反打",
         frames=39,
-        refs=("prev",),
+        # **必须挂定妆照 A1。** 上一镜是「握刀的手」特写，接力帧里根本
+        # 没有女侠——只写 "the same woman from {P1}" 的话，模型会把那只
+        # 褐色的手认成主体，画出一个穿褐衣的番子（实测就是这么漂的）。
+        # {P1} 给场景/光线，{P2} 给人：两样都要。
+        refs=("prev", "A1"),
         core=(
             "Extreme low angle shot from the floorboards of the same inn hall "
-            "looking up, the same woman from {P1} standing over the camera and "
-            "looking down, her Ming dynasty straight jian held across her "
-            "body, the flames of an iron brazier behind her, heavy wooden "
-            "ceiling beams and hanging paper lanterns towering overhead, the "
-            "same costume and the same lamplit hall"
+            "looking up, the same young swordswoman as in {P2}, wearing a pale "
+            "off-white hemp robe with a dark leather belt and her hair in a "
+            "high knot, standing over the camera and looking down, her Ming "
+            "dynasty straight jian held across her body, the flames of an iron "
+            "brazier behind her, heavy wooden ceiling beams and hanging paper "
+            "lanterns towering overhead, the same hall and the same firelight "
+            "as the previous shot"
         ),
         motion=(
             "she looks down into the lens and slowly raises the jian, the "
@@ -266,11 +281,12 @@ _SHOTS = (
         refs=("prev",),
         core=(
             "Medium action shot inside the same inn hall, the same woman from "
-            "{P1} swinging her Ming dynasty straight jian in a wide arc, the "
-            "blade striking the last standing Dongchang agent in the chest, "
-            "his curved sabre knocked flying out of his hand, dust and smoke "
-            "bursting around them, the same lamplit hall and the same "
-            "costumes"
+            "{P1}, the young swordswoman in her pale off-white hemp robe with "
+            "a dark leather belt, swinging her Ming dynasty straight jian in "
+            "a wide arc, the blade striking the last standing Dongchang agent "
+            "in the chest, his brown robe, his curved sabre knocked flying out "
+            "of his hand, dust and smoke bursting around them, the same "
+            "lamplit hall and the same costumes"
         ),
         motion=(
             "the jian sweeps through in one wide arc, the sabre is struck "
@@ -375,6 +391,12 @@ _SHOTS = (
             "``no people`` 会被正向激活。"
         ),
     ),
+)
+
+#: 全片首帧图统一到视频原生分辨率（见 :data:`FIRST_FRAME_RES`）。
+_SHOTS = tuple(
+    dataclasses.replace(s, width=FIRST_FRAME_RES[0], height=FIRST_FRAME_RES[1])
+    for s in _SHOTS
 )
 
 PROJECT = Project(

@@ -1,4 +1,4 @@
-"""项目的量化验收：运动幅度、色调漂移、人物一致性对照图。
+r"""项目的量化验收：运动幅度、色调漂移、人物一致性对照图。
 
 **为什么要有这个**
 --------------
@@ -83,8 +83,14 @@ def extract_frames(ffmpeg: str, video: Path, dest: Path) -> list[Path]:
     return sorted(dest.glob("*.png"))
 
 
-def measure(ffmpeg: str, video: Path, work: Path) -> dict | None:
-    """量一段视频。取不到就返回 ``None``。"""
+def measure(ffmpeg: str, video: Path, work: Path,
+            keep: Path | None = None) -> dict | None:
+    """量一段视频。取不到就返回 ``None``。
+
+    :param keep: 中间帧的**留档目录**。给了就把中间帧复制一份出去——
+        临时抽帧目录在 ``finally`` 里会被删掉，而 ``mid_frame`` 字段
+        要给 ``contact_sheet`` 用，指着一个不存在的路径会直接崩。
+    """
     import numpy as np
     from PIL import Image
 
@@ -103,18 +109,23 @@ def measure(ffmpeg: str, video: Path, work: Path) -> dict | None:
             float(np.abs(grays[i + 1] - grays[i]).mean())
             for i in range(len(grays) - 1)
         ]
-        rgb = np.asarray(Image.open(frames[len(frames) // 2]).convert("RGB"),
-                         dtype=np.float32)
+        mid = frames[len(frames) // 2]
+        rgb = np.asarray(Image.open(mid).convert("RGB"), dtype=np.float32)
         h, w, _ = rgb.shape
         strip = rgb[:, int(w * 0.38):int(w * 0.62)]
         r, g, b = (float(strip[:, :, i].mean()) for i in range(3))
+        mid_ref = mid
+        if keep is not None:
+            keep.mkdir(parents=True, exist_ok=True)
+            mid_ref = keep / f"{video.stem}-mid.png"
+            shutil.copy2(mid, mid_ref)
         return {
             "frames": len(frames),
             "motion": float(np.mean(diffs)) if diffs else 0.0,
             "max_jump": float(max(diffs)) if diffs else 0.0,
             "bright": float(grays[0].mean()),
             "rgb": (r, g, b),
-            "mid_frame": frames[len(frames) // 2],
+            "mid_frame": mid_ref,
         }
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -124,11 +135,17 @@ def contact_sheet(rows: list[tuple[str, dict]], out: Path) -> Path:
     """人物对照图：每镜的中间帧裁成竖条并排。
 
     同时拼一行整帧（看构图和场景）。
+
+    12 镜排成一行会有两万多像素宽，肉眼根本看不过来，
+    所以按 **6 列** 折成网格。
     """
     from PIL import Image
 
     if not rows:
         raise SystemExit("没有可用的镜头")
+
+    cols = min(6, len(rows))
+    gap = 6
 
     strips = []
     for _name, m in rows:
@@ -136,28 +153,31 @@ def contact_sheet(rows: list[tuple[str, dict]], out: Path) -> Path:
         w, h = img.size
         strips.append(img.crop((int(w * 0.38), 0, int(w * 0.62), h)))
     sw, sh = strips[0].size
-    gap = 6
-    row = Image.new("RGB", (sw * len(strips) + gap * (len(strips) - 1), sh),
-                    (16, 16, 18))
+    grid = Image.new("RGB", (cols * sw + gap * (cols - 1),
+                             len(strips) * sh + gap * (len(strips) - 1)),
+                     (16, 16, 18))
     for i, s in enumerate(strips):
-        row.paste(s, (i * (sw + gap), 0))
+        r, c = divmod(i, cols)
+        grid.paste(s, (c * (sw + gap), r * (sh + gap)))
 
     fulls = [Image.open(m["mid_frame"]).convert("RGB") for _n, m in rows]
     fw, fh = fulls[0].size
     scale = fh / 300
     small = [f.resize((int(fw * scale), int(fh * scale))) for f in fulls]
-    sw2 = small[0].size[0]
-    row2 = Image.new("RGB", (sw2 * len(small) + gap * (len(small) - 1), 300),
-                     (16, 16, 18))
+    sw2, sh2 = small[0].size
+    grid2 = Image.new("RGB", (cols * sw2 + gap * (cols - 1),
+                              len(small) * sh2 + gap * (len(small) - 1)),
+                      (16, 16, 18))
     for i, s in enumerate(small):
-        row2.paste(s, (i * (sw2 + gap), 0))
+        r, c = divmod(i, cols)
+        grid2.paste(s, (c * (sw2 + gap), r * (sh2 + gap)))
 
     sheet = Image.new("RGB",
-                      (max(row.width, row2.width),
-                       row.height + gap + row2.height),
+                      (max(grid.width, grid2.width),
+                       grid.height + gap + grid2.height),
                       (16, 16, 18))
-    sheet.paste(row, (0, 0))
-    sheet.paste(row2, (0, row.height + gap))
+    sheet.paste(grid, (0, 0))
+    sheet.paste(grid2, (0, grid.height + gap))
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)
     return out
@@ -190,11 +210,12 @@ def main(argv: list[str] | None = None) -> int:
     print("-" * 78)
 
     rows: list[tuple[str, dict]] = []
+    keep = ROOT / args.out / "_frames"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for shot in proj.shots:
             video = clips / f"{prefix}-{shot.id}.mp4"
-            m = measure(ffmpeg, video, work)
+            m = measure(ffmpeg, video, work, keep)
             if m is None:
                 print(f"{shot.id:<8}  缺失  {video.name}")
                 continue

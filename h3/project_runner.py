@@ -179,8 +179,33 @@ def comfy_health(client: ComfyClient) -> bool | None:
 
 #: ComfyUI 的默认启动参数。
 #:
-#: 8GB 卡上这几个是必须的：关预览（省一块全尺寸图的解码）、
-#: 分块注意力（省激活）、留 1.5 GiB 给 Windows 桌面合成器。
+#: 8GB 卡 + 16GB 内存上这几个都是必须的，而且**别乱加**：
+#:
+#: * ``--preview-method none`` —— 预览会在采样途中额外解码一张全尺寸图；
+#: * ``--use-split-cross-attention`` —— 分块注意力，省激活；
+#: * ``--reserve-vram 1.5`` —— 给 Windows 桌面合成器留够。
+#:
+#: 下面三个是**一起才有效**的「8GB 卡救星组」，少一个都不行（实测）：
+#:
+#: * ``--disable-smart-memory`` —— 强制「用完就卸载，不留在显存」。
+#:   没有它，``MiniMaxH3ImageConditioning`` 节点要申请一块 **6.09 GiB 连续**
+#:   显存（qwen3vl_32b 视觉编码器的 staged 权重）时，显存已经被 DiT 占掉
+#:   6.51 GiB，8 GiB 卡放不下 → ``torch.OutOfMemoryError``。
+#:   光开它不够：权重会全回**物理内存**，而 16GB 机器上物理内存只剩 0.15 GiB，
+#:   Windows 开始内存压缩，单镜跑 10 分钟还没出图。
+#: * ``--fast-disk`` —— offload 的落点是**磁盘**（本机 C/D 同属一块 NVMe）
+#:   而不是物理内存，所以上面那件事不会发生。
+#: * ``--disable-pinned-memory`` —— 关掉 ComfyUI 默认的 6.4 GB 锁页内存。
+#:   锁页是为了 offload 搬运快，但 16 GB 机器锁掉 6.4 GB 会把物理内存榨干。
+#:
+#: **不要加 ``--disable-fast-disk``。** 那个标志会关掉 ComfyUI 的
+#: 「磁盘后备动态加载」——本意是把模型权重留在 D 盘（而不是 RAM），
+#: 关掉之后权重全回 RAM，实测空闲内存从 7.1 GiB 掉到 0.5 GiB，
+#: Windows 开始「内存压缩」，模型在磁盘和内存之间来回搬运，一镜要跑 5 分钟以上。
+#:
+#: 实测对照（同一镜，首帧图）：默认参数偶发 OOM；``--disable-smart-memory``
+#: 单独 >10 分钟未出图；三个齐用 **279.1s 一次成功**。
+#:
 #: 用环境变量 ``H3_COMFY_ARGS`` 覆盖（空格分隔）。
 DEFAULT_COMFY_ARGS = (
     "main.py",
@@ -188,6 +213,9 @@ DEFAULT_COMFY_ARGS = (
     "--use-split-cross-attention",
     "--reserve-vram", "1.5",
     "--disable-metadata",
+    "--disable-smart-memory",
+    "--fast-disk",
+    "--disable-pinned-memory",
 )
 
 
@@ -431,6 +459,7 @@ def run_project(
     retries: int = 3,
     dry_run: bool = False,
     assemble: bool = True,
+    restart_each_shot: bool = False,
     log: Logger = _noop,
 ) -> ProjectResult:
     """跑一个项目：逐镜接力出片 → 拼接 → 响度归一化。
@@ -441,6 +470,16 @@ def run_project(
     :param retries: 单镜失败重试次数。
     :param dry_run: 只打印每镜的提示词，不提交。
     :param assemble: 是否拼接成片并做响度归一化。
+    :param restart_each_shot: **每镜之前重启一次 ComfyUI**。
+
+        8GB 卡上实测：**一个新 ComfyUI 实例的第一张图能成，之后就会 OOM**
+        （``Currently allocated 6.13 GiB / Requested 5.64 GiB / Free: 0 bytes``）。
+        那个 5.64 GiB 的申请是文本编码器（14.9 GiB staged）的一次大块连续分配，
+        跑过一轮之后 CUDA 分配器的池子就再也凑不出这么一块连续空间了 ——
+        表现是分配器无限「trim 池子再试」，HTTP 线程被拖住，队列永远不空。
+
+        重启进程是唯一可靠的办法：代价是每镜多约 45 秒，换来每镜都稳。
+        跑得顺（显存够大的机器）就不用开这个开关。
     """
     started = time.time()
     settings.ensure_dirs()
@@ -556,6 +595,13 @@ def run_project(
         # ---- 渲染（带重试）----
         # 每镜**之前**都要等 ComfyUI 就绪：上一镜跑完，生图模型还驻留着，
         # 直接提交下一镜的生图就会在 6.13 GiB 之上再要 5.64 GiB → OOM。
+        if restart_each_shot:
+            log("    重启 ComfyUI（每镜一次）")
+            if not comfy_restart(settings, log=log):
+                log("    重启失败，中止")
+                result.shots.append(ShotResult(shot.id, False, message="ComfyUI 重启失败"))
+                chain_broken = True
+                continue
         clip_result = None
         attempt = 1
         restarts = 0
@@ -633,6 +679,14 @@ def run_project(
     # ---- 拼接 ----
     if assemble and not dry_run:
         vids = [s.video for s in result.shots if s.ok and s.video]
+        # 产物可能在跑的过程中被外部删掉（手滑清理、别的会话清理、
+        # 磁盘工具误伤）。这时候直接交给 ffmpeg 只会得到一句
+        # "Impossible to open '...'"，看不出是哪一镜出的问题。
+        missing = [v for v in vids if not Path(v).is_file()]
+        if missing:
+            for v in missing:
+                log(f"  产物不见了，跳过拼接：{Path(v).name}")
+            vids = [v for v in vids if Path(v).is_file()]
         if len(vids) == len(indices):
             out = settings.clips_dir / f"{prefix}.mp4"
             from . import storyboard  # 延迟导入，避免循环依赖
