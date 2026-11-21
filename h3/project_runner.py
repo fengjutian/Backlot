@@ -33,8 +33,10 @@ from . import graphs
 from . import manifest
 from . import project as project_mod
 from . import prompts as prompts_mod
+from . import styles as style_packs
 from .client import ComfyClient
 from .config import Settings
+from .styles import StylePack
 # 守卫实现住在 h3.session；这里保留同名导入，兼容旧的
 # ``project_runner.clear_queue`` / ``wait_ready`` 引用（测试也靠它打桩）。
 from .session import (  # noqa: F401
@@ -121,9 +123,17 @@ class ProjectResult:
 # --------------------------------------------------------------------------
 
 
-def build_video_prompt(index: int, scene: str, sound: str, music: str) -> str:
+def build_video_prompt(
+    index: int,
+    scene: str,
+    sound: str,
+    music: str,
+    *,
+    video_header: str = clip_mod.VIDEO_HEADER,
+) -> str:
     """自己拼视频提示词，好让配乐能进去。
 
+    :param video_header: 视频第一行。项目/镜头风格包提供，默认用内置武侠。
     :func:`h3.clip.compose_clip_prompts` 的模板把 ``, no music.`` 和
     ``non_diegetic_music: N/A`` 写死了，而 ``video_prompt=`` 那条路是
     **原样使用**整段、且**跳过** ``prompts.substitute_pictures`` ——
@@ -134,7 +144,7 @@ def build_video_prompt(index: int, scene: str, sound: str, music: str) -> str:
                   .replace("{P2}", "<Picture 2>"))
     lines = [
         f"integrated_multimodal_description: [Shot {index}] "
-        f"{clip_mod.VIDEO_HEADER} {scene}",
+        f"{video_header} {scene}",
     ]
     if sound:
         lines += ["", f"overall_soundscape: {sound}."]
@@ -143,14 +153,24 @@ def build_video_prompt(index: int, scene: str, sound: str, music: str) -> str:
     return "\n".join(lines)
 
 
-def shot_video_prompt(shot: project_mod.ProjectShot, index: int) -> str | None:
+def shot_video_prompt(
+    shot: project_mod.ProjectShot,
+    index: int,
+    *,
+    style: StylePack | None = None,
+) -> str | None:
     """这一镜的视频提示词。``None`` = 走 clip 的默认模板。"""
     if shot.video_prompt:
         return shot.video_prompt
     if not (shot.sound or shot.music):
         return None
     scene = f"{shot.core}, {shot.motion}" if shot.motion else shot.core
-    return build_video_prompt(index, scene, shot.sound, shot.music)
+    header = (
+        style.video_header if style is not None and style.video_header
+        else clip_mod.VIDEO_HEADER
+    )
+    return build_video_prompt(index, scene, shot.sound, shot.music,
+                              video_header=header)
 
 
 # --------------------------------------------------------------------------
@@ -192,7 +212,7 @@ def _shot_fingerprint(
     shot_index: int,
     prefix: str,
     shot: project_mod.ProjectShot,
-    style: str | None,
+    style: StylePack | None,
     seed: int,
 ) -> str:
     """这一镜产物的输入指纹。
@@ -213,12 +233,13 @@ def _shot_fingerprint(
         "motion": shot.motion,
         "sound": shot.sound,
         "music": shot.music,
-        "video_prompt": shot_video_prompt(shot, shot_index + 1),
+        "video_prompt": shot_video_prompt(shot, shot_index + 1, style=style),
         "width": shot.width,
         "height": shot.height,
         "frames": shot.frames,
         "seed": seed,
-        "style": style or "",
+        "style": style_packs.style_id(style),
+        "style_hash": style_packs.style_hash(style),
         "refs": [(path.name, manifest.file_digest(path)) for path in ref_paths],
         "lora": graphs.VIDEO_LORA_8STEP,
         "steps": graphs.VIDEO_SAMPLER["steps"],
@@ -306,13 +327,14 @@ def run_project(
     relay = relay_dir(settings)
     prefix = out_name.split(".")[0] if out_name else project.name
 
-    # 项目级底座：``None`` = 没指定，用默认底座；
-    # ``"@none"`` = 明确不要底座；``"@default"`` = 默认底座；
-    # 其他名字/路径 = 去 styles/ 或指定路径读。
+    # 项目级风格：``None`` = 默认武侠；``@none`` = 明确不加；其他 = 风格包。
     if project.style is None:
-        project_style: str | None = prompts_mod.STYLE_BIBLE
+        project_style: StylePack | None = prompts_mod.DEFAULT_STYLE_PACK
     else:
-        project_style = project_mod.resolve_style(project.style)
+        project_style = prompts_mod.resolve_style_pack(project.style)
+    prefix = style_packs.with_style_suffix(
+        prefix, project_style, explicit=project.style is not None,
+    )
 
     log(f"=== 项目「{project.title}」{len(indices)}/{len(all_shots)} 镜，"
         f"{project.total_frames} 帧 / {project.duration:.2f}s ===")
@@ -340,7 +362,7 @@ def run_project(
         # ``None`` 是**合法值**：``@none`` 表示这一镜不加底座。
         # run_clip 的约定就是 ``style=None`` = 不加底座。
         if shot.style:
-            style = project_mod.resolve_style(shot.style)
+            style = prompts_mod.resolve_style_pack(shot.style)
         else:
             style = project_style
 
@@ -355,7 +377,7 @@ def run_project(
                 shot.core,
                 refs_count=_expected_refs(shot),
                 motion=shot.motion,
-                video_prompt=shot_video_prompt(shot, index),
+                video_prompt=shot_video_prompt(shot, index, style=style),
                 soundscape=shot.sound or None,
                 style=style,
             )
@@ -466,7 +488,7 @@ def run_project(
                     frames=shot.frames,
                     seed=seed,
                     motion=shot.motion,
-                    video_prompt=shot_video_prompt(shot, index),
+                    video_prompt=shot_video_prompt(shot, index, style=style),
                     soundscape=shot.sound or None,
                     style=style,
                     width=shot.width,

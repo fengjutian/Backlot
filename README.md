@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 647 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 665 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -87,6 +87,7 @@ minimax-h3/
 ├── h3/                             流水线工具（纯标准库，零第三方依赖）
 │   ├── config.py                   路径与模型注册表（含精确字节数 / sha256）
 │   ├── prompts.py                  风格底座与提示词拼装
+│   ├── styles.py                   风格包加载（目录式/旧 txt）、风格哈希与命名空间
 │   ├── plan.py                     制片计划：资产表 / 分镜表 / 时轴（唯一事实来源）
 │   ├── media.py                    资产/镜头共用的画面规格基类（MediaSpec）
 │   ├── graphs.py                   ComfyUI API 图构建器 + 校验器
@@ -112,12 +113,13 @@ minimax-h3/
 ├── styles/                         风格包目录
 │   ├── README.md                   风格包编写指南
 │   ├── noir-1940s/                 示例：目录式风格包（style.toml + style.txt）
-│   ├── _template/                  新风格脚手架（不会被 list 收录）
-│   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
-│   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
+│   ├── cyberpunk-blade-runner/     赛博朋克 · 1982 模拟科幻（目录式）
+│   ├── no-figures-cyberpunk/       空镜赛博朋克（目录式）
+│   ├── no-figures-wuxia.txt        空镜武侠：删掉默认底座里的「人物激活器」
+│   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          647 项 pytest 回归测试
+└── tests/                          665 项 pytest 回归测试
 ```
 
 ---
@@ -265,10 +267,18 @@ H3-Image 又没有负向通道，少一样就会在空镜里冒出做京剧姿�
 三个齐用则**单镜 7.5 分钟稳出**（首帧图 ~270s + 视频 ~150s + 重启 45s），
 无降级、无重试。细节见 `docs/04` §5.5、`docs/06` §21。
 
-**风格底座现成的有两份**：`styles/no-figures-wuxia.txt`（空镜用，
-去掉人物激活器那句）和 `styles/cyberpunk-blade-runner.txt`
-（《银翼杀手》式 1982 科幻：35mm 变形宽银幕、琥珀配青、雨夜蒸汽、
-镜面湿地反光）。换题材就复制一份改，改完整批产物指向同一个文件。
+**风格包现在有三份现成的**：`styles/no-figures-wuxia.txt`（空镜武侠，
+去掉人物激活器那句）、`styles/cyberpunk-blade-runner/`（1982 模拟科幻：35mm
+变形宽银幕、琥珀配青、雨夜蒸汽、镜面湿地反光）和 `styles/noir-1940s/`
+（黑白硬光、百叶窗阴影、银盐颗粒）。目录式风格包还能带视频头部/音效规则：
+
+```powershell
+python -m h3 styles list
+python -m h3 styles show noir-1940s
+python -m h3 clip "雨夜街头，风衣男人点烟" --style noir-1940s --dry-run
+```
+
+换题材就复制 `styles/_template/` 改一份；同一批产物指向同一个风格包。
 
 ---
 
@@ -373,7 +383,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 647 项测试
+python -m pytest tests -q      # 665 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

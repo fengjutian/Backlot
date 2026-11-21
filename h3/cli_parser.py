@@ -145,6 +145,16 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.set_defaults(func=commands["cmd_models"])
 
+    p = sub.add_parser("styles", parents=[common], help="风格包（StylePack）")
+    styles_sub = p.add_subparsers(dest="styles_command", required=True)
+    sp = styles_sub.add_parser("list", parents=[common], help="列出可用风格")
+    sp.set_defaults(func=commands["cmd_styles_list"])
+    sp = styles_sub.add_parser("show", parents=[common], help="查看一个风格包")
+    sp.add_argument("name", help="风格 id、@default 或 @none")
+    sp.set_defaults(func=commands["cmd_styles_show"])
+    sp = styles_sub.add_parser("check", parents=[common], help="校验 styles 目录")
+    sp.set_defaults(func=commands["cmd_styles_check"])
+
     p = sub.add_parser("gen", parents=[common], help="生成产物")
     p.add_argument("stage", choices=["assets", "shots", "video"])
     p.add_argument("--only", help="只跑指定 id，逗号分隔（如 A1,S03）")
@@ -176,8 +186,9 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
                    help="额外的运动描述，只进视频段，不进首帧图")
     p.add_argument("--sound", help="音效描述（默认按场景关键词自动派生）")
     p.add_argument("--video-prompt", help="完整视频提示词（给了就原样使用，不再拼装）")
-    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
-                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
+    p.add_argument("--style", help="风格包：@default（默认武侠）/ @none（不加底座）"
+                                  "/ 目录式 id（如 noir-1940s）/ 旧 txt 名 / 路径。"
+                                  "`h3 styles list` 可看全部")
     p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
                    help="首帧图宽度（32 的倍数）")
     p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
@@ -215,8 +226,9 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
                    help="首帧图高度（32 的倍数）")
     p.add_argument("--skip-image", action="store_true",
                    help="跳过首帧图，直接用已存在的 <name>-NN.png 出视频")
-    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
-                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
+    p.add_argument("--style", help="风格包：@default（默认武侠）/ @none（不加底座）"
+                                  "/ 目录式 id（如 noir-1940s）/ 旧 txt 名 / 路径。"
+                                  "`h3 styles list` 可看全部")
     p.add_argument("--normalize-lufs", type=float, default=storyboard_mod.DEFAULT_STORY_LUFS,
                    help=f"成片目标响度（LUFS）。默认 {storyboard_mod.DEFAULT_STORY_LUFS}"
                         "（和 h3 assemble 的成片一致）；0 = 不处理")

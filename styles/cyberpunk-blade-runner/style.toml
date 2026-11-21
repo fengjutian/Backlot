@@ -1,0 +1,40 @@
+id = "cyberpunk-blade-runner"
+title = "赛博朋克 · 1982 模拟科幻"
+description = "雨夜霓虹、蒸汽、琥珀配青、35mm 变形宽银幕"
+version = "1"
+prompt_file = "style.txt"
+anamorphic = true
+aspect = 2.35
+target_lufs = -20.0
+
+video_header = "Live-action 1982 analog science-fiction film on 35mm anamorphic film."
+
+default_sound = "rain on metal, distant sirens, a low electrical hum"
+
+[[sound_rules]]
+keys = ["雨", "rain", "storm"]
+phrase = "rain hammering metal awnings and running down neon-lit glass"
+
+[[sound_rules]]
+keys = ["街", "street", "city", "arcade", "market"]
+phrase = "distant crowd murmur, wet footsteps and a far-off tram bell"
+
+[[sound_rules]]
+keys = ["霓虹", "neon", "sign", "signage"]
+phrase = "a faint electrical buzz from neon tubing"
+
+[[sound_rules]]
+keys = ["车", "car", "traffic", "road"]
+phrase = "wet tires hissing past and a low engine rumble"
+
+[[sound_rules]]
+keys = ["枪", "gun", "shot"]
+phrase = "a sharp pistol crack with a long metallic echo"
+
+[[sound_rules]]
+keys = ["脚步", "walk", "footstep", "steps"]
+phrase = "slow footsteps on wet concrete"
+
+[[sound_rules]]
+keys = ["蒸汽", "steam", "smoke"]
+phrase = "steam venting from a pipe with a soft hiss"

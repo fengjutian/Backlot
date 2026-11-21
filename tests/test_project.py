@@ -887,3 +887,43 @@ def test_dry_run_needs_no_comfy_and_skips_manifest(run_env, monkeypatch):
     assert called == []
     assert any("首帧图提示词" in line for line in env["logs"])
 
+
+def test_cyberpunk_project_video_header_uses_style_pack():
+    """回归：cyberpunk 项目的视频头部曾被写死成 King Hu 武侠。"""
+    from h3 import prompts
+
+    pack = prompts.resolve_style_pack("cyberpunk-blade-runner")
+    shot = project.ProjectShot(
+        id="S01", title="t", core="rain-soaked neon arcade",
+        frames=39, sound="rain on metal",
+    )
+
+    text = project_runner.shot_video_prompt(shot, 1, style=pack)
+
+    assert text is not None
+    assert "1982 analog science-fiction" in text
+    assert "King Hu" not in text
+
+
+def test_project_style_suffix_isolates_artifacts(run_env, monkeypatch):
+    env = run_env
+    calls: list[str] = []
+    original = project_runner.clip_mod.run_clip
+
+    def wrapper(client, settings, *, core, name, frames, **kwargs):
+        calls.append(name)
+        return original(client, settings, core=core, name=name,
+                        frames=frames, **kwargs)
+
+    monkeypatch.setattr(project_runner.clip_mod, "run_clip", wrapper)
+    project_with_style = project.Project(
+        name="fake", title="Fake", style="noir-1940s",
+        shots=(project.ProjectShot(id="S01", title="t", core="rain street", frames=39),),
+    )
+
+    project_runner.run_project(
+        None, env["settings"], project_with_style, only=["S01"],
+        log=env["logs"].append,
+    )
+
+    assert calls == ["fake@noir-1940s-S01"]

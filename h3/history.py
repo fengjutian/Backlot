@@ -113,6 +113,8 @@ class Entry:
     #: 生产阶段（``assets`` / ``shots`` / ``first_frame`` / ``video``）。
     #: 旧记录没有这个字段，用 :func:`effective_stage` 按任务名补推。
     stage: str = UNKNOWN_STAGE
+    #: 实际生效的风格 id（``""`` = 旧记录/默认武侠）。
+    style: str = ""
 
     @property
     def pixels(self) -> int:
@@ -157,6 +159,7 @@ def record(
     refs: int = 0,
     vram_mib: int = 0,
     stage: str = UNKNOWN_STAGE,
+    style: str = "",
     path: Path | None = None,
 ) -> bool:
     """追加一条记录，返回是否写成功。
@@ -182,6 +185,8 @@ def record(
     }
     if stage:
         payload["stage"] = stage
+    if style:
+        payload["style"] = style
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
@@ -225,6 +230,7 @@ def load(settings: Settings, path: Path | None = None) -> list[Entry]:
                     refs=int(raw.get("refs") or 0),
                     vram_mib=int(raw.get("vram_mib") or 0),
                     stage=str(raw.get("stage") or UNKNOWN_STAGE),
+                    style=str(raw.get("style") or ""),
                 )
             )
         except (KeyError, TypeError, ValueError):

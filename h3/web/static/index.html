@@ -411,6 +411,30 @@ function escapeHtml(s) {
     ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+/* ---------- 风格列表（由后端 /api/styles 提供） ---------- */
+async function loadStyles() {
+  try {
+    const r = await fetch("/api/styles");
+    if (!r.ok) return;
+    const data = await r.json();
+    const sel = $("style");
+    const current = sel.value;
+    sel.innerHTML = "";
+    for (const s of (data.styles || [])) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s.title + (s.description ? " · " + s.description : "");
+      sel.appendChild(opt);
+    }
+    const none = document.createElement("option");
+    none.value = "@none";
+    none.textContent = "不加底座（完全自定义）";
+    sel.appendChild(none);
+    const values = Array.from(sel.options).map((o) => o.value);
+    sel.value = values.includes(current) ? current : (data.styles?.[0]?.id || "@none");
+  } catch (e) { /* 保留 HTML 里的兜底选项 */ }
+}
+
 /* ---------- 健康状态 ---------- */
 async function pollHealth() {
   try {
@@ -514,7 +538,11 @@ $("btn-split").onclick = async () => {
     const r = await fetch("/api/story/split", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({prompt, limit: parseInt($("limit").value || "0", 10)}),
+      body: JSON.stringify({
+        prompt,
+        limit: parseInt($("limit").value || "0", 10),
+        style: $("style").value,
+      }),
     });
     const data = await r.json();
     renderSplit(data);
@@ -737,6 +765,7 @@ function renderJob(j) {
     grow.innerHTML = '<div class="mono" style="color:#14171e">' +
                      escapeHtml(j.name) + '.mp4</div>' +
                      '<div class="dim">用时 ' + j.seconds + 's' +
+                     (j.style ? ' · 风格 ' + escapeHtml(j.style) : '') +
                      (j.kind === "story" ? ' · ' + (j.scenes || []).length + ' 个场景' : '') +
                      (j.audio_gain_db ? ' · 音频 +' + j.audio_gain_db + ' dB' : '') + '</div>';
     meta.appendChild(grow);
@@ -859,6 +888,7 @@ async function loadHistory() {
 /* ---------- 启动 ---------- */
 logLine("页面就绪");
 setMode("clip");
+loadStyles();
 pollHealth();
 loadHistory();
 setInterval(pollHealth, 5000);

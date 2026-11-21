@@ -194,6 +194,11 @@ def resolve_style_pack(name: str | None) -> StylePack | None:
         raise ValueError(
             f"未知的风格别名：{name}（可用：{STYLE_DEFAULT} / {STYLE_NONE}）"
         )
+    if name == DEFAULT_STYLE_PACK.id:
+        try:
+            return style_packs.load_style(name)
+        except FileNotFoundError:
+            return DEFAULT_STYLE_PACK
     return style_packs.load_style(name)
 
 

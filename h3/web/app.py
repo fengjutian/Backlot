@@ -43,8 +43,10 @@ from .. import project as project_mod
 from .. import prompts as prompts_mod
 from .. import session
 from .. import storyboard as storyboard_mod
+from .. import styles as style_packs
 from ..client import ComfyClient, ComfyError
 from ..config import Settings, comfy_launch_command
+from ..styles import StylePack
 
 #: 静态资源目录（输入页）
 STATIC_DIR = Path(__file__).parent / "static"
@@ -97,16 +99,16 @@ def _check_size(width: int, height: int) -> None:
             )
 
 
-def _style_text(raw: str) -> str | None:
-    """把请求里的风格底座解析成正文。
+def _style_pack(raw: str) -> StylePack | None:
+    """把请求里的风格解析成 ``StylePack``。
 
-    空串 = 默认武侠底座；``@none`` = 明确不加；其它按
-    :func:`h3.prompts.resolve_style` 的规则（styles 名字或文件路径）。
+    空串 = 内置武侠；``@none`` = 明确不加；其它按
+    :func:`h3.prompts.resolve_style_pack` 的规则（目录包/旧 txt/路径）。
     """
     try:
-        return prompts_mod.resolve_style(raw or prompts_mod.STYLE_DEFAULT)
+        return prompts_mod.resolve_style_pack(raw or prompts_mod.STYLE_DEFAULT)
     except (ValueError, FileNotFoundError) as exc:
-        raise HTTPException(400, f"风格底座不可用：{exc}") from exc
+        raise HTTPException(400, f"风格包不可用：{exc}") from exc
 
 
 #: 一次最多几个场景。每个场景约 5 分半，太多就没法等了。
@@ -167,6 +169,7 @@ class SplitRequest(BaseModel):
 
     prompt: str = Field(..., min_length=1, max_length=8000)
     limit: int = Field(0, ge=0, le=MAX_SCENES)
+    style: str = Field("", max_length=300)
 
 
 class PromptRequest(BaseModel):
@@ -205,8 +208,9 @@ class Job:
     prompts: dict[str, str] | None = None
     scenes: list[dict[str, Any]] = field(default_factory=list)
     """多场景模式下每个镜头的状态（单场景模式恒为空）。"""
-    style: str | None = None
-    """解析后的风格底座正文（``None`` = 明确不加底座）。"""
+    style: str = ""
+    """实际生效的风格 id（``@none`` / ``wuxia`` / 目录包 id）。"""
+    style_pack: StylePack | None = field(default=None, repr=False)
     width: int = clip_mod.CLIP_IMAGE_RES[0]
     height: int = clip_mod.CLIP_IMAGE_RES[1]
 
@@ -227,6 +231,7 @@ class Job:
             "created": self.created,
             "prompts": self.prompts,
             "scenes": list(self.scenes),
+            "style": self.style,
         }
 
 
@@ -296,13 +301,17 @@ class JobManager:
     def submit(self, req: ClipRequest) -> Job:
         _check_frames(req.frames)
         _check_size(req.width, req.height)
-        style = self._resolve_style(req.style)
+        style_pack = self._resolve_style(req.style)
 
         core = req.prompt.strip()
-        name = self._resolve_name(req.name or clip_mod.slugify(core))
+        name = self._resolve_name(
+            req.name or clip_mod.slugify(core), style_pack,
+            explicit=bool(req.style),
+        )
         job_id = uuid.uuid4().hex[:12]
         job = Job(
-            id=job_id, name=name, prompt=core, style=style,
+            id=job_id, name=name, prompt=core,
+            style=style_packs.style_id(style_pack), style_pack=style_pack,
             width=req.width, height=req.height,
         )
         with self._lock:
@@ -316,20 +325,26 @@ class JobManager:
         """提交一条多场景的故事。"""
         _check_frames(req.frames)
         _check_size(req.width, req.height)
-        style = self._resolve_style(req.style)
+        style_pack = self._resolve_style(req.style)
         core = req.prompt.strip()
         # 「自动」要解析成真实上限：否则 limit=0 会被当成不限，
         # 一段 20 句的故事能拆出 20 镜，跑将近两小时。
         limit = storyboard_mod.effective_limit(req.limit)
         try:
-            scenes, note = storyboard_mod.split_scenes(core, limit=limit)
+            scenes, note = storyboard_mod.split_scenes(
+                core, limit=limit, style=style_pack,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-        name = self._resolve_name(req.name or storyboard_mod.story_slug(core))
+        name = self._resolve_name(
+            req.name or storyboard_mod.story_slug(core), style_pack,
+            explicit=bool(req.style),
+        )
         job_id = uuid.uuid4().hex[:12]
         job = Job(
-            id=job_id, name=name, prompt=core, kind="story", style=style,
+            id=job_id, name=name, prompt=core, kind="story",
+            style=style_packs.style_id(style_pack), style_pack=style_pack,
             width=req.width, height=req.height,
         )
         # 先把分镜结果填进去，页面立刻就能看到拆分结果（不用等生成）
@@ -343,9 +358,9 @@ class JobManager:
         self._pool.submit(self._run_story, job, req)
         return job
 
-    def _resolve_style(self, raw: str) -> str | None:
-        """把请求里的风格底座解析成正文（空串 = 默认武侠底座）。"""
-        return _style_text(raw)
+    def _resolve_style(self, raw: str) -> StylePack | None:
+        """把请求里的风格解析成风格包（空串 = 内置武侠）。"""
+        return _style_pack(raw)
 
     def _prune_locked(self) -> None:
         """只淘汰**已结束**的旧任务，别把正在跑的那条删掉。"""
@@ -359,9 +374,16 @@ class JobManager:
             else:
                 return
 
-    def _resolve_name(self, base: str) -> str:
-        """片段名去重，避免把上一条产物覆盖掉。"""
+    def _resolve_name(
+        self,
+        base: str,
+        style: StylePack | None = None,
+        *,
+        explicit: bool = False,
+    ) -> str:
+        """片段名去重，并按风格加后缀（默认风格不加）。"""
         base = clip_mod.slugify(base) or "clip"
+        base = style_packs.with_style_suffix(base, style, explicit=explicit)
         clips = self.settings.clips_dir
         target = clips / f"{base}.mp4"
         if not target.exists():
@@ -424,7 +446,7 @@ class JobManager:
                 motion=req.motion,
                 video_prompt=req.video_prompt or None,
                 soundscape=req.sound or None,
-                style=job.style,
+                style=job.style_pack,
                 width=job.width,
                 height=job.height,
                 skip_image=req.skip_image,
@@ -518,7 +540,7 @@ class JobManager:
                 limit=storyboard_mod.effective_limit(req.limit),
                 width=job.width,
                 height=job.height,
-                style=job.style,
+                style=job.style_pack,
                 normalize_lufs=req.normalize_lufs,
                 should_stop=lambda: job.cancel_requested or self._closed,
                 log=log,
@@ -701,6 +723,30 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             "work_dir": str(settings.work_dir),
         }
 
+    # -- 风格列表 ------------------------------------------------------
+
+    @app.get("/api/styles")
+    def list_styles_api() -> dict[str, Any]:
+        """可用的风格包（内置 + styles 目录）。
+
+        不返回风格正文——提示词正文是产品资产，预览时再按需解析。
+        """
+        packs: dict[str, StylePack] = {
+            prompts_mod.DEFAULT_STYLE_PACK.id: prompts_mod.DEFAULT_STYLE_PACK,
+        }
+        for pack in style_packs.list_styles():
+            packs[pack.id] = pack
+        rows = [
+            {
+                "id": pack.id,
+                "title": pack.title,
+                "description": pack.description,
+                "builtin": pack.builtin,
+            }
+            for pack in sorted(packs.values(), key=lambda item: (not item.builtin, item.id))
+        ]
+        return {"styles": rows}
+
     # -- 提示词预览 ----------------------------------------------------
 
     @app.post("/api/prompts")
@@ -715,7 +761,7 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             refs_count=req.refs_count,
             motion=req.motion,
             soundscape=req.sound or None,
-            style=_style_text(req.style),
+            style=_style_pack(req.style),
         )
         return {
             "image": texts.image,
@@ -791,6 +837,7 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             return storyboard_mod.preview_scenes(
                 req.prompt.strip(),
                 limit=storyboard_mod.effective_limit(req.limit),
+                style=_style_pack(req.style),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

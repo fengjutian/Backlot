@@ -142,6 +142,8 @@ def _parse_sound_rules(raw: object) -> tuple[SoundRule, ...]:
         keys = item.get("keys", ())
         if isinstance(keys, str):
             keys = (keys,)
+        if not isinstance(keys, (list, tuple)):
+            continue
         phrase = item.get("phrase", "")
         if not phrase or not isinstance(phrase, str):
             continue

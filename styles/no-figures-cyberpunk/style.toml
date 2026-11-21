@@ -1,0 +1,28 @@
+id = "no-figures-cyberpunk"
+title = "空镜赛博朋克"
+description = "赛博底座的空镜版：去掉人物激活器，只拍环境"
+version = "1"
+prompt_file = "style.txt"
+anamorphic = true
+aspect = 2.35
+target_lufs = -20.0
+
+video_header = "Live-action 1982 analog science-fiction film on 35mm anamorphic film."
+
+default_sound = "rain on metal, distant sirens, a low electrical hum"
+
+[[sound_rules]]
+keys = ["雨", "rain", "storm"]
+phrase = "rain hammering metal awnings and running down neon-lit glass"
+
+[[sound_rules]]
+keys = ["街", "street", "city", "arcade", "market"]
+phrase = "distant crowd murmur, wet footsteps and a far-off tram bell"
+
+[[sound_rules]]
+keys = ["霓虹", "neon", "sign", "signage"]
+phrase = "a faint electrical buzz from neon tubing"
+
+[[sound_rules]]
+keys = ["蒸汽", "steam", "smoke"]
+phrase = "steam venting from a pipe with a soft hiss"

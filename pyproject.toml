@@ -56,8 +56,21 @@ include = ["h3*"]
 
 #: 风格底座是用户要改的内容，保留在仓库根的 styles/；打包时落到
 #: <prefix>/share/h3/styles，由 h3.prompts.styles_dir() 在安装环境下找到。
+#: 目录式风格包要**按包显式列**：data-files 的目标目录不会保留通配符层级。
 [tool.setuptools.data-files]
 "share/h3/styles" = ["styles/*.txt"]
+"share/h3/styles/noir-1940s" = [
+    "styles/noir-1940s/style.toml",
+    "styles/noir-1940s/style.txt",
+]
+"share/h3/styles/cyberpunk-blade-runner" = [
+    "styles/cyberpunk-blade-runner/style.toml",
+    "styles/cyberpunk-blade-runner/style.txt",
+]
+"share/h3/styles/no-figures-cyberpunk" = [
+    "styles/no-figures-cyberpunk/style.toml",
+    "styles/no-figures-cyberpunk/style.txt",
+]
 
 [tool.setuptools]
 license-files = ["LICENSE"]

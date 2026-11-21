@@ -33,6 +33,7 @@ from . import graphs, history as history_mod, plan, prompts as prompts_mod, runn
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
+from . import styles as styles_mod
 from .client import ComfyClient, ComfyError
 from .config import MODELS, MODEL_PE, Settings, comfy_launch_command
 
@@ -158,17 +159,22 @@ def _video_steps(args: argparse.Namespace) -> int:
 
 
 def _style_from_args(args: argparse.Namespace) -> str | None:
-    """把 ``--style`` 解析成底座文本。
-
-    没写 ``--style`` → 默认武侠底座。
-    ``--style @none`` → 不加底座（``None``）。
-    ``--style cyberpunk`` → ``styles/cyberpunk.txt``。
-    ``--style styles/foo.txt`` 或绝对路径 → 直接读那个文件。
-    """
+    """把 ``--style`` 解析成底座文本（兼容旧 API/测试）。"""
     raw = getattr(args, "style", None)
     if raw is None:
         return prompts_mod.STYLE_BIBLE
     return prompts_mod.resolve_style(raw)
+
+
+def _style_pack_from_args(args: argparse.Namespace):
+    """把 ``--style`` 解析成 :class:`h3.styles.StylePack`。
+
+    没写 ``--style`` → 内置武侠；``@none`` → ``None``；其他 → 风格包。
+    """
+    raw = getattr(args, "style", None)
+    if raw is None:
+        return prompts_mod.DEFAULT_STYLE_PACK
+    return prompts_mod.resolve_style_pack(raw)
 
 
 def _style_label(name: str | None) -> str:
@@ -286,6 +292,67 @@ def cmd_models(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_styles_list(args: argparse.Namespace) -> int:
+    """``h3 styles list`` —— 列出内置 + styles 目录里的风格包。"""
+    packs: list = [prompts_mod.DEFAULT_STYLE_PACK, *styles_mod.list_styles()]
+    seen: set[str] = set()
+    rows = []
+    for pack in packs:
+        if pack.id in seen:
+            continue
+        seen.add(pack.id)
+        rows.append(pack)
+    _echo(f"=== 风格包（{len(rows)} 个） ===")
+    for pack in rows:
+        _echo(f"  {styles_mod.describe(pack)}")
+    return 0
+
+
+def cmd_styles_show(args: argparse.Namespace) -> int:
+    """``h3 styles show <id>`` —— 查看风格包字段与正文预览。"""
+    try:
+        pack = prompts_mod.resolve_style_pack(args.name)
+    except (ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    if pack is None:
+        _echo("这是一个「不加底座」（@none）的选择，没有正文。")
+        return 0
+
+    _echo(f"id          {pack.id}")
+    _echo(f"title       {pack.title}")
+    if pack.description:
+        _echo(f"description {pack.description}")
+    _echo(f"version     {pack.version}")
+    _echo(f"source      {pack.source or 'builtin'}")
+    _echo(f"anamorphic  {pack.anamorphic}")
+    if pack.aspect is not None:
+        _echo(f"aspect      {pack.aspect}")
+    if pack.target_lufs is not None:
+        _echo(f"target_lufs {pack.target_lufs}")
+    if pack.video_header:
+        _echo(f"video_header {pack.video_header}")
+    if pack.default_sound:
+        _echo(f"default_sound {pack.default_sound}")
+    _echo(f"sound_rules {len(pack.sound_rules)} 条")
+    _echo("")
+    _echo("--- style.txt ---")
+    _echo(pack.prompt)
+    return 0
+
+
+def cmd_styles_check(args: argparse.Namespace) -> int:
+    """``h3 styles check`` —— 校验 styles 目录里的风格包。"""
+    problems = styles_mod.check_styles()
+    if not problems:
+        _echo(f"OK：{len(styles_mod.list_styles())} 个目录/文件风格包都合法")
+        return 0
+    _echo(f"发现 {len(problems)} 个问题：")
+    for name, error in problems:
+        _echo(f"  {name}: {error}")
+    return 1
+
+
 def cmd_gen(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
     settings.ensure_dirs()
@@ -344,10 +411,14 @@ def cmd_clip(args: argparse.Namespace) -> int:
     refs = [Path(p) for p in (args.ref or [])]
 
     try:
-        style = _style_from_args(args)
+        style_pack = _style_pack_from_args(args)
     except (ValueError, FileNotFoundError) as exc:
         _echo(f"失败: {exc}")
         return 1
+
+    name = styles_mod.with_style_suffix(
+        name, style_pack, explicit=bool(getattr(args, "style", None)),
+    )
 
     _echo(f"提示词: {core}")
     _echo(f"片段名: {name}   帧数: {args.frames}   种子: "
@@ -380,7 +451,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
             motion=args.motion,
             video_prompt=args.video_prompt,
             soundscape=args.sound,
-            style=style,
+            style=style_pack,
             width=args.width,
             height=args.height,
             steps=_video_steps(args),
@@ -441,10 +512,14 @@ def cmd_story(args: argparse.Namespace) -> int:
     refs = [Path(p) for p in (args.ref or [])]
 
     try:
-        style = _style_from_args(args)
+        style_pack = _style_pack_from_args(args)
     except (ValueError, FileNotFoundError) as exc:
         _echo(f"失败: {exc}")
         return 1
+
+    name = styles_mod.with_style_suffix(
+        name, style_pack, explicit=bool(getattr(args, "style", None)),
+    )
 
     _echo(f"故事: {core}")
     _echo(f"片名: {name}   帧数: {args.frames}   场景上限: {limit}")
@@ -454,7 +529,7 @@ def cmd_story(args: argparse.Namespace) -> int:
     # 先把拆分结果摊开给人看——这一下就决定了要烧几十分钟，
     # 看不到就没法判断值不值。
     try:
-        scenes, note = storyboard_mod.split_scenes(core, limit=limit)
+        scenes, note = storyboard_mod.split_scenes(core, limit=limit, style=style_pack)
     except ValueError as exc:
         _echo(f"失败: {exc}")
         return 1
@@ -486,7 +561,7 @@ def cmd_story(args: argparse.Namespace) -> int:
             skip_image=args.skip_image,
             dry_run=True,
             normalize_lufs=args.normalize_lufs,
-            style=style,
+            style=style_pack,
             steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
@@ -528,7 +603,7 @@ def cmd_story(args: argparse.Namespace) -> int:
             height=args.height,
             skip_image=args.skip_image,
             normalize_lufs=args.normalize_lufs,
-            style=style,
+            style=style_pack,
             steps=_video_steps(args),
             lora_name=_video_lora(args.video_lora),
             attention=(None if args.video_attention == "default"
@@ -672,15 +747,21 @@ def cmd_project_assets(args: argparse.Namespace) -> int:
 
     _echo(f"=== {project.title} · 资产底图 ===")
     for asset in project.assets:
+        effective_style = asset.style if asset.style is not None else project.style
         _echo(f"  {asset.id:<6}{asset.title[:28]:<30}"
-              f"{asset.width}x{asset.height:<8}{_style_label(asset.style)}")
+              f"{asset.width}x{asset.height:<8}{_style_label(effective_style)}")
 
     report = runner.run_assets(
         client, settings,
         assets=project.assets,
         only=only, skip=skip,
         resume=not args.force, seed_bump=args.seed_bump,
-        dry_run=args.dry_run, ref_max_side=settings.ref_max_side, log=log,
+        dry_run=args.dry_run, ref_max_side=settings.ref_max_side,
+        default_style=(
+            prompts_mod.DEFAULT_STYLE_PACK if project.style is None
+            else prompts_mod.resolve_style_pack(project.style)
+        ),
+        log=log,
     )
 
     _echo("")
@@ -1090,6 +1171,9 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_doctor": cmd_doctor,
         "cmd_plan": cmd_plan,
         "cmd_models": cmd_models,
+        "cmd_styles_list": cmd_styles_list,
+        "cmd_styles_show": cmd_styles_show,
+        "cmd_styles_check": cmd_styles_check,
         "cmd_gen": cmd_gen,
         "cmd_dump_graph": cmd_dump_graph,
         "cmd_clip": cmd_clip,

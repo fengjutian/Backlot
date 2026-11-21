@@ -21,8 +21,10 @@ from typing import Callable, Iterable, Sequence
 
 from . import advice as advice_mod
 from . import graphs, history as history_mod, manifest, plan, prompts
+from . import styles as style_packs
 from .client import ComfyClient, ComfyError, image_size
 from .config import Settings
+from .styles import StylePack
 
 Logger = Callable[[str], None]
 
@@ -41,6 +43,7 @@ class JobResult:
     output: Path | None = None
     message: str = ""
     vram_peak_mib: int = 0
+    style: str = ""
 
     def summary(self) -> str:
         mark = "OK " if self.ok else "FAIL"
@@ -84,21 +87,32 @@ class BatchReport:
 # --------------------------------------------------------------------------
 
 
-def asset_prompt(asset: plan.Asset) -> str:
+def asset_prompt(
+    asset: plan.Asset,
+    *,
+    default_style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
+) -> str:
     """资产图的最终提示词。
 
-    资产可以自带风格底座（换题材时定妆照要和成片同调子）。
-    ``asset.style`` 为 ``None`` 时用默认底座。
+    资产可以自带风格（``asset.style``）；``None`` 时用 ``default_style``
+    （项目资产会传项目风格，而不是隐式武侠）。
     """
-    style = (prompts.STYLE_BIBLE if asset.style is None
-             else prompts.resolve_style(asset.style))
-    text = prompts.compose(asset.prompt, anamorphic=asset.anamorphic, style=style)
+    if asset.style is None:
+        pack = prompts.coerce_style(default_style)
+    else:
+        pack = prompts.resolve_style_pack(asset.style)
+    text = prompts.compose(asset.prompt, anamorphic=asset.anamorphic, style=pack)
     return prompts.substitute_pictures(text, len(asset.refs))
 
 
-def shot_prompt(shot: plan.Shot) -> str:
+def shot_prompt(
+    shot: plan.Shot,
+    *,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
+) -> str:
     """分镜图的最终提示词。"""
-    text = prompts.compose(shot.prompt, anamorphic=True)
+    pack = prompts.coerce_style(style)
+    text = prompts.compose(shot.prompt, anamorphic=True, style=pack)
     return prompts.substitute_pictures(text, len(shot.refs))
 
 
@@ -230,6 +244,8 @@ class _Stage:
     #: 前置文件的叫法（报错文本用）。默认「前置文件」，视频阶段用「分镜图」，
     #: 这样 h3.advice 的「前置产物缺失」规则仍然能命中。
     prereq_label: str = "前置文件"
+    #: 本阶段实际生效的风格 id（写进 history）。
+    style: str = ""
 
 
 def _run_stage(
@@ -260,14 +276,16 @@ def _run_stage(
             state = manifest.state(dest.parent, dest.name, key)
             if state == manifest.MATCH:
                 report.results.append(
-                    JobResult(ident, True, 0.0, dest, "已存在且参数一致，跳过")
+                    JobResult(ident, True, 0.0, dest,
+                              "已存在且参数一致，跳过", style=stage.style)
                 )
                 log(f"  {ident} 已存在且参数一致，跳过")
                 continue
             if state == manifest.UNKNOWN and not seed_bump:
                 report.results.append(
                     JobResult(ident, True, 0.0, dest,
-                              "已存在（没有指纹记录），跳过；要重算加 --force")
+                              "已存在（没有指纹记录），跳过；要重算加 --force",
+                              style=stage.style)
                 )
                 log(f"  {ident} 已存在（没有指纹记录），跳过；要重算加 --force")
                 continue
@@ -279,6 +297,7 @@ def _run_stage(
                 report.results.append(JobResult(
                     ident, False, 0.0, None,
                     f"{stage.prereq_label} {prereq.name} 不存在",
+                    style=stage.style,
                 ))
                 log(f"  {ident} 缺少{stage.prereq_label} {prereq.name}"
                     f"（{stage.missing_hint}），终止")
@@ -294,7 +313,8 @@ def _run_stage(
             src = settings.assets_dir / f"{ref_id}.png"
             if not src.is_file():
                 report.results.append(
-                    JobResult(ident, False, 0.0, None, f"参考图 {ref_id}.png 不存在")
+                    JobResult(ident, False, 0.0, None,
+                              f"参考图 {ref_id}.png 不存在", style=stage.style)
                 )
                 log(f"  {ident} 缺少参考图 {ref_id}.png（{stage.missing_hint}），终止")
                 return report
@@ -305,7 +325,9 @@ def _run_stage(
         if dry_run:
             print(f"--- {ident} ---")
             print(graphs.graph_summary(graph))
-            report.results.append(JobResult(ident, True, 0.0, None, "dry-run"))
+            report.results.append(
+                JobResult(ident, True, 0.0, None, "dry-run", style=stage.style)
+            )
             continue
 
         try:
@@ -320,6 +342,7 @@ def _run_stage(
             )
         except ComfyError as exc:
             result = JobResult(ident, False, 0.0, None, str(exc)[:300])
+        result.style = stage.style
         if result.ok:
             manifest.mark(dest.parent, dest.name, key)
         stage.record(settings, item, result)
@@ -351,6 +374,7 @@ def _record_image(stage: str):
             settings, history_mod.KIND_IMAGE, item.id, result.seconds,
             ok=result.ok, width=item.width, height=item.height,
             refs=len(item.refs), vram_mib=result.vram_peak_mib, stage=stage,
+            style=result.style,
         )
 
     return record
@@ -362,6 +386,7 @@ def _record_video(settings: Settings, item: object, result: JobResult) -> None:
         ok=result.ok, frames=item.frames,
         width=plan.VIDEO_RES[0], height=plan.VIDEO_RES[1], refs=1,
         vram_mib=result.vram_peak_mib, stage=history_mod.STAGE_VIDEO,
+        style=result.style,
     )
 
 
@@ -381,6 +406,7 @@ def run_assets(
     dry_run: bool = False,
     ref_max_side: int = 0,
     assets: Sequence[plan.Asset] | None = None,
+    default_style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
     log: Logger = _noop,
 ) -> BatchReport:
     """生成资产底图。
@@ -388,15 +414,19 @@ def run_assets(
     :param assets: 要生成哪一批资产。``None`` = :data:`h3.plan.ASSETS`
         （《空山剑影》的 A1–A5）。项目自带的定妆照走
         ``h3 project assets <name>``，那里传的是项目自己的资产表。
+    :param default_style: 资产自己没写 ``style`` 时继承的风格（项目资产
+        应传项目风格，而不是隐式武侠）。
     """
     items = _pick(plan.ASSETS if assets is None else assets,
                   only, skip, lambda a: a.id)
+    style_id = style_packs.style_id(prompts.coerce_style(default_style))
 
     def key_of(asset: plan.Asset) -> str:
         return manifest.fingerprint({
             "stage": history_mod.STAGE_ASSETS,
             "id": asset.id,
-            "prompt": asset_prompt(asset),
+            "prompt": asset_prompt(asset, default_style=default_style),
+            "style": style_id,
             "width": asset.width,
             "height": asset.height,
             "seed": asset.seed + seed_bump,
@@ -410,7 +440,7 @@ def run_assets(
         dest_of=lambda asset: settings.assets_dir / f"{asset.id}.png",
         ref_ids_of=lambda asset: asset.refs,
         build=lambda asset, refs, _client, _dry: graphs.build_image_graph(
-            prompt=asset_prompt(asset),
+            prompt=asset_prompt(asset, default_style=default_style),
             width=asset.width,
             height=asset.height,
             seed=asset.seed + seed_bump,
@@ -420,6 +450,7 @@ def run_assets(
         key_of=key_of,
         record=_record_image(history_mod.STAGE_ASSETS),
         missing_hint="先跑 `h3 gen assets`",
+        style=style_id,
     )
     return _run_stage(
         client, settings, stage,
@@ -453,6 +484,7 @@ def run_shots(
             "stage": history_mod.STAGE_SHOTS,
             "id": shot.id,
             "prompt": shot_prompt(shot),
+            "style": prompts.DEFAULT_STYLE_PACK.id,
             "width": shot.width,
             "height": shot.height,
             "seed": shot.seed + seed_bump,
@@ -476,6 +508,7 @@ def run_shots(
         key_of=key_of,
         record=_record_image(history_mod.STAGE_SHOTS),
         missing_hint="先跑 `h3 gen assets`",
+        style=prompts.DEFAULT_STYLE_PACK.id,
     )
     return _run_stage(
         client, settings, stage,
@@ -554,6 +587,7 @@ def run_videos(
             "attention": attention,
             "sigma_shift": sigma_shift,
             "turbo_low_vram": turbo_low_vram,
+            "style": prompts.DEFAULT_STYLE_PACK.id,
         })
 
     stage = _Stage(
@@ -568,6 +602,7 @@ def run_videos(
         missing_hint="先跑 `h3 gen shots`",
         prereq_of=lambda shot: settings.shots_dir / f"{shot.id}.png",
         prereq_label="分镜图",
+        style=prompts.DEFAULT_STYLE_PACK.id,
     )
     return _run_stage(
         client, settings, stage,

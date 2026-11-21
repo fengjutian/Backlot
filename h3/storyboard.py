@@ -49,9 +49,11 @@ from . import assemble as assemble_mod
 from . import clip as clip_mod
 from . import degrade as degrade_mod
 from . import graphs
+from . import prompts
 from . import session
 from .client import ComfyClient
 from .config import Settings
+from .styles import StylePack
 
 # --------------------------------------------------------------------------
 # 拆分用的表
@@ -421,6 +423,7 @@ def split_scenes(
     *,
     limit: int = 0,
     min_len: int = 3,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
 ) -> tuple[list[Scene], str]:
     """把一段叙述拆成场景。
 
@@ -479,16 +482,21 @@ def split_scenes(
                 description=desc,
                 shot_type=_pick_shot_type(desc, i, total),
                 motion=_pick_motion(desc),
-                soundscape=clip_mod.derive_soundscape(desc),
+                soundscape=clip_mod.derive_soundscape(desc, style),
                 title=_make_title(desc, i),
             )
         )
     return scenes, note
 
 
-def preview_scenes(text: str, *, limit: int = 0) -> dict[str, object]:
+def preview_scenes(
+    text: str,
+    *,
+    limit: int = 0,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
+) -> dict[str, object]:
     """只拆分、不生成。给网页的「拆分预览」用。"""
-    scenes, note = split_scenes(text, limit=limit)
+    scenes, note = split_scenes(text, limit=limit, style=style)
     return {
         "scenes": [s.to_dict() for s in scenes],
         "note": note,
@@ -516,7 +524,7 @@ def run_story(
     skip_image: bool = False,
     dry_run: bool = False,
     normalize_lufs: float = DEFAULT_STORY_LUFS,
-    style: str | None = clip_mod.prompts.STYLE_BIBLE,
+    style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
     steps: int = graphs.VIDEO_SAMPLER["steps"],
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
@@ -563,7 +571,8 @@ def run_story(
     """
     started = time.time()
     limit = effective_limit(limit)
-    scenes, note = split_scenes(core, limit=limit)
+    style_pack = prompts.coerce_style(style)
+    scenes, note = split_scenes(core, limit=limit, style=style_pack)
     log(f"拆出 {len(scenes)} 个场景")
 
     def _stopped() -> bool:
@@ -596,7 +605,7 @@ def run_story(
             seed=None if seed is None else seed + scene.index * 977,
             motion=scene.motion,
             soundscape=scene.soundscape,
-            style=style,
+            style=style_pack,
             width=width,
             height=height,
             steps=steps,
