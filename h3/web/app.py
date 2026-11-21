@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import secrets
-import shutil
 import threading
 import time
 import uuid
@@ -390,6 +389,7 @@ class JobManager:
                 height=job.height,
                 skip_image=req.skip_image,
                 normalize_lufs=req.normalize_lufs,
+                guard=True,
                 log=log,
             )
 
@@ -719,12 +719,3 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
         return FileResponse(target)
 
     return app
-
-
-def copy_static_to(target: Path) -> Path:
-    """把静态资源拷到别处（给不想带源码的场景用）。"""
-    target.mkdir(parents=True, exist_ok=True)
-    for item in STATIC_DIR.iterdir():
-        if item.is_file():
-            shutil.copy2(item, target / item.name)
-    return target

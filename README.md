@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 612 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 638 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -97,7 +97,8 @@ minimax-h3/
 │   ├── clip.py                     旁路入口：给一句提示词就出一段带音效的视频
 │   ├── storyboard.py               旁路入口：给一段故事自动拆分镜并串成一条
 │   ├── project.py                  项目数据模型（Project / ProjectShot）+ 加载器
-│   ├── project_runner.py           项目运行器：末帧接力 / 显存守卫 / 声音分层 / 拼接
+│   ├── project_runner.py           项目运行器：末帧接力 / 声音分层 / 拼接
+│   ├── session.py                  会话守卫：清队列 / 卸显存 / 等就绪 / 重启 / 重试
 │   ├── projects/                   项目实例（每个项目一个 .py，如 dragon_inn.py）
 │   ├── doctor.py                   环境体检
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
@@ -105,13 +106,15 @@ minimax-h3/
 │   ├── manifest.py                 产物输入指纹（改提示词/种子后不再误跳过）
 │   ├── qa.py                       量化验收（静帧/色调/人物一致性），可选 numpy+Pillow
 │   ├── degrade.py                  OOM 阶梯降级（参考图 → 分辨率 → 帧数）
-│   ├── cli.py                      命令行入口
+│   ├── cli.py                      命令行入口（命令实现）
+│   ├── cli_parser.py               命令行参数定义（从 cli.py 拆出来的纯 argparse）
 │   └── web/                        FastAPI 输入页（可选依赖，见下）
 ├── styles/                         风格底座文件（逐字复用，一批产物共用一份）
 │   ├── no-figures-wuxia.txt        空镜底座：删掉默认底座里的「人物激活器」那一句
 │   └── cyberpunk-blade-runner.txt  《银翼杀手》式 1982 科幻底座
-├── scripts/                        setup / download_models / run_h3 / run_pipeline / sync_docs_prompts
-└── tests/                          612 项 pytest 回归测试
+├── scripts/                        setup / download / run / sync 等通用脚本
+│   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
+└── tests/                          638 项 pytest 回归测试
 ```
 
 ---
@@ -232,10 +235,11 @@ python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 那些注释比参数本身更值钱。
 
 **运行器把踩过的坑都固化了**（`h3/project_runner.py`）：末帧接力、
-显存守卫（就绪 = 队列空 **且** 空闲显存 ≥ 2.5 GiB，ComfyUI 不会主动卸载模型）、
-队列清理（客户端被 kill 提交的 prompt 不会取消）、失败重试、
-CUDA 粘滞错误探测（进程还活着但 `/system_stats` 报 500 → 必须重启进程）、
-每镜声音分层、成片整体单增益响度归一化。
+每镜声音分层、成片整体单增益响度归一化。显存/队列那一层抽在
+`h3/session.py`：就绪 = 队列空 **且** 空闲显存 ≥ 2.5 GiB（ComfyUI 不会主动
+卸载模型）、队列清理（客户端被 kill 提交的 prompt 不会取消）、失败重试、
+CUDA 粘滞错误探测（进程还活着但 `/system_stats` 报 500 → 必须重启进程）。
+`clip` / `story` / `web` 现在共用同一套守卫与重试。
 
 **空镜必须断开接力**——零参考图 + 换 `styles/no-figures-wuxia.txt` 底座 +
 描述里一个「人」字都不提。默认底座那句
@@ -323,9 +327,12 @@ H3-Image 又没有负向通道，少一样就会在空镜里冒出做京剧姿�
 想「填个表就出片」，不想记命令行参数：
 
 ```powershell
-pip install fastapi uvicorn python-multipart
+pip install -e ".[web]"      # fastapi / uvicorn / python-multipart
 python -m h3 web --port 8080
 ```
+
+> 量化验收（`h3 project run --qa`）另装 `pip install -e ".[qa]"`；
+> 两个都要就 `pip install -e ".[web,qa]"`。核心 `h3` 本身仍是零运行时依赖。
 
 打开 <http://127.0.0.1:8080> 就是输入页。顶部有**两种模式**：
 
@@ -354,16 +361,24 @@ python -m h3 web --port 8080
 ## 开发
 
 ```powershell
-python -m pytest tests -q     # 612 项测试
+pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
+python -m pytest tests -q      # 638 项测试
+python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
+python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）
 ```
 
-CI 跑同样的三件事：ruff、pytest、`scripts/sync_docs_prompts.py --check`、
-以及 README 测试数量与实际套件的比对（`scripts/sync_test_count.py --check`）。
+CI 跑：ruff、pytest（带覆盖率）、`scripts/sync_docs_prompts.py --check`、
+`scripts/sync_test_count.py --check`，以及**打包冒烟**（build wheel →
+干净 venv 安装 → `h3 --version` / `h3 plan`）。单测有 5 分钟超时，
+ffmpeg 子进程卡住不会把 CI 挂死。
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、
 参考图依赖关系、**提示词否定词回归**（守住「无 CFG 模型不写 `no XXX`」这条铁律）、
 **产物输入指纹**（改提示词 / 改 seed / 换参考图必须重跑，参数没变必须跳过）、
+**会话守卫**（队列 / 空显存 / 重启 / OOM 重试，clip 与 story 共用同一套）、
+**story 两阶段批处理**（先图后视频、`--no-phase-split` 对照、阶段边界只切换一次）、
+**qa rawvideo 抽帧**（不落逐帧 PNG、只留一张中间帧、运动量判静帧）、
 **启动参数单一来源**（README / ps1 / 报错提示不许抄漏 8GB 救星组）、
 API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频响度归一化、
 **控制台输出编码自适应**（中文 Windows 上不乱码）、CLI 端到端、**FastAPI 输入页的 HTTP 路径**（提交 / 轮询 / 产物读取 / 路径穿越拦截 / 单 worker 队列）、

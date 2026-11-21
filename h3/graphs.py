@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 # --------------------------------------------------------------------------
 # 模型文件名常量
@@ -48,8 +48,6 @@ VIDEO_UNET = "minimax_h3_fl2va_pruned_w6a8.safetensors"
 VIDEO_UNET_INT8 = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
 #: 社区 4 步蒸馏权重（HF 社区仓库，无 ModelScope 镜像，下载极慢，仅作备选）
 VIDEO_UNET_COMMUNITY = "minimax_h3_fasth3_vsa_4step_distill_fl2va_pruned_w4a8.safetensors"
-#: 旧的「官方非蒸馏」命名（实际文件名带 pruned_int8_convrot）
-VIDEO_UNET_OFFICIAL = VIDEO_UNET_INT8
 
 #: Turbo LoRA：把 20 步的基座压到 8 步 / 4 步。
 VIDEO_LORA_8STEP = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
@@ -498,10 +496,6 @@ def build_video_graph(
 # --------------------------------------------------------------------------
 
 
-class GraphValidationError(ValueError):
-    """API 图与 ComfyUI 节点定义不一致。"""
-
-
 #: ComfyUI v3 节点里 autogrow 输入的类型标记。
 #: 例如 MiniMaxH3ImageConditioning 的 images：
 #:   "images": ["COMFY_AUTOGROW_V3", {"template": {"input": "@{required=}", "prefix": "image_", ...}}]
@@ -594,9 +588,3 @@ def graph_summary(graph: Mapping[str, Any]) -> str:
                 rendered.append(f"{key}={text}")
         lines.append(f"  {node_id:>3} {node.get('class_type'):<32} " + ", ".join(rendered))
     return "\n".join(lines)
-
-
-def iter_output_nodes(graph: Mapping[str, Any], class_types: Iterable[str]) -> list[str]:
-    """找出图里指定类型的输出节点 id（用于从 history 里定位产物）。"""
-    wanted = set(class_types)
-    return [nid for nid, node in graph.items() if node.get("class_type") in wanted]

@@ -27,9 +27,7 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -45,6 +43,14 @@ TONE_SPREAD_WARN = 30.0
 #: 主体区（画面中间竖条）左右边界比例。
 STRIP_LEFT = 0.38
 STRIP_RIGHT = 0.62
+
+#: 分析用的缩略分辨率。帧间差异/主体色调在 160×90 上已经足够稳定，
+#: 却比逐帧解 PNG 快一个量级、内存只占一帧。
+ANALYSIS_W = 160
+ANALYSIS_H = 90
+
+#: 一帧 rgb24 的字节数。
+_FRAME_BYTES = ANALYSIS_W * ANALYSIS_H * 3
 
 
 class QaDependencyError(RuntimeError):
@@ -179,6 +185,57 @@ def extract_frames(ffmpeg: str, video: Path, dest: Path) -> list[Path]:
     return sorted(dest.glob("f*.png"))
 
 
+def _read_exact(stream, size: int) -> bytes:
+    """从管道里读满 ``size`` 字节；EOF 时返回已经读到的部分。"""
+    chunks = bytearray()
+    while len(chunks) < size:
+        block = stream.read(size - len(chunks))
+        if not block:
+            break
+        chunks.extend(block)
+    return bytes(chunks)
+
+
+def _iter_analysis_frames(ffmpeg: str, video: Path):
+    """把视频解码成 **160×90 rgb24** 原始帧，逐帧 yield。
+
+    这样不需要把每帧落成 PNG，也不保存整幅全分辨率帧：
+    峰值只有一帧（160×90×3 ≈ 43 KB）+ 上一帧灰度（≈ 57 KB），
+    另外每帧只留 3 个浮点的主体均值（用来取中间帧的色调）。
+    """
+    proc = subprocess.Popen(
+        [
+            ffmpeg, "-v", "error", "-i", str(video),
+            "-vf", f"scale={ANALYSIS_W}:{ANALYSIS_H}:flags=area",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        while True:
+            raw = _read_exact(proc.stdout, _FRAME_BYTES)
+            if len(raw) < _FRAME_BYTES:
+                break
+            yield raw
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        proc.wait()
+
+
+def _extract_frame(ffmpeg: str, video: Path, index: int, dest: Path) -> Path:
+    """把第 ``index`` 帧（0 起）原分辨率抽成 PNG，给对照图用。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    assemble.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(video),
+        "-vf", f"select=eq(n\\,{index})",
+        "-frames:v", "1", "-fps_mode", "passthrough", str(dest),
+    ])
+    return dest
+
+
 def measure_video(
     ffmpeg: str,
     video: Path,
@@ -189,42 +246,57 @@ def measure_video(
 ) -> ShotMetrics | None:
     """量一镜；文件缺失/太小时返回 ``None``。
 
+    解码走 rawvideo 管道（160×90），不落 PNG、不把整段帧读进内存；
+    只有对照图需要的那张中间帧才按原分辨率单独抽一次。
+
+    :param work: 保留参数（旧实现用它解 PNG）；现在不再需要临时目录。
     :param label: 中间帧落盘用的名字（默认取文件名）。项目片名是
         ``dragon-inn-S01``，而镜头 id 是 ``S01``，对照图要按后者找。
     """
-    np, Image = _need_deps()
+    np, _Image = _need_deps()
     if not video.is_file() or video.stat().st_size < 1000:
         return None
     stem = label or video.stem
-    tmp = work / stem
-    try:
-        frames = extract_frames(ffmpeg, video, tmp)
-        if not frames:
-            return None
-        grays = [
-            np.asarray(Image.open(f).convert("L"), dtype=np.float32) for f in frames
-        ]
-        diffs = [
-            float(np.abs(grays[i + 1] - grays[i]).mean()) for i in range(len(grays) - 1)
-        ]
-        mid = frames[len(frames) // 2]
-        rgb = np.asarray(Image.open(mid).convert("RGB"), dtype=np.float32)
-        _h, w, _ = rgb.shape
-        strip = rgb[:, int(w * STRIP_LEFT):int(w * STRIP_RIGHT)]
-        r, g, b = (float(strip[:, :, i].mean()) for i in range(3))
-        if keep is not None:
-            keep.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(mid, keep / f"{stem}-mid.png")
-        return ShotMetrics(
-            id=stem,
-            frames=len(frames),
-            motion=float(np.mean(diffs)) if diffs else 0.0,
-            max_jump=float(max(diffs)) if diffs else 0.0,
-            bright=float(grays[0].mean()),
-            rgb=(r, g, b),
+
+    diffs: list[float] = []
+    rgb_means: list[tuple[float, float, float]] = []
+    previous = None
+    first_bright = 0.0
+    strip_left = int(ANALYSIS_W * STRIP_LEFT)
+    strip_right = int(ANALYSIS_W * STRIP_RIGHT)
+
+    for raw in _iter_analysis_frames(ffmpeg, video):
+        frame = np.frombuffer(raw, dtype=np.uint8).reshape(
+            ANALYSIS_H, ANALYSIS_W, 3,
         )
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        gray = frame.astype(np.float32).mean(axis=2)
+        if previous is None:
+            first_bright = float(gray.mean())
+        else:
+            diffs.append(float(np.abs(gray - previous).mean()))
+        previous = gray
+
+        strip = frame[:, strip_left:strip_right, :].reshape(-1, 3)
+        mean = strip.mean(axis=0)
+        rgb_means.append((float(mean[0]), float(mean[1]), float(mean[2])))
+
+    frames = len(rgb_means)
+    if not frames:
+        return None
+
+    middle = frames // 2
+    if keep is not None:
+        keep.mkdir(parents=True, exist_ok=True)
+        _extract_frame(ffmpeg, video, middle, keep / f"{stem}-mid.png")
+
+    return ShotMetrics(
+        id=stem,
+        frames=frames,
+        motion=float(np.mean(diffs)) if diffs else 0.0,
+        max_jump=float(max(diffs)) if diffs else 0.0,
+        bright=first_bright,
+        rgb=rgb_means[middle],
+    )
 
 
 def contact_sheet(rows: Sequence[ShotMetrics], out: Path, keep: Path) -> Path:
@@ -297,13 +369,12 @@ def evaluate(
 
     keep = (out_dir / "_frames") if out_dir is not None else None
     rows: list[ShotMetrics] = []
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        work = Path(tmp)
-        for name, video in zip(names, videos, strict=True):
-            metrics = measure_video(exe, Path(video), work, keep, label=name)
-            if metrics is None:
-                continue
-            rows.append(metrics)
+    for name, video in zip(names, videos, strict=True):
+        metrics = measure_video(exe, Path(video), out_dir or Path("."), keep,
+                                label=name)
+        if metrics is None:
+            continue
+        rows.append(metrics)
 
     sheet: Path | None = None
     if out_dir is not None and rows:

@@ -22,9 +22,9 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
 
 from . import advice as advice_mod
+from . import cli_parser
 from . import assemble as assemble_mod
 from . import clip as clip_mod
 from . import console as console_mod
@@ -33,7 +33,6 @@ from . import graphs, history as history_mod, plan, prompts as prompts_mod, runn
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
-from . import __version__
 from .client import ComfyClient, ComfyError
 from .config import MODELS, MODEL_PE, Settings, comfy_launch_command
 
@@ -394,6 +393,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             normalize_lufs=args.normalize_lufs,
             allow_shorter=args.allow_shorter,
+            guard=not args.no_guard,
             log=log,
         )
     except (clip_mod.ComfyError, ValueError, FileNotFoundError) as exc:
@@ -494,6 +494,9 @@ def cmd_story(args: argparse.Namespace) -> int:
             sigma_shift=args.video_sigma_shift,
             allow_shorter=args.allow_shorter,
             force=args.force,
+            phase_split=args.phase_split,
+            retries=args.retries,
+            guard=not args.no_guard,
             log=log,
         )
         _echo("")
@@ -533,6 +536,9 @@ def cmd_story(args: argparse.Namespace) -> int:
             sigma_shift=args.video_sigma_shift,
             allow_shorter=args.allow_shorter,
             force=args.force,
+            phase_split=args.phase_split,
+            retries=args.retries,
+            guard=not args.no_guard,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -1075,317 +1081,29 @@ def cmd_all(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 
 
-def _add_video_options(parser: argparse.ArgumentParser) -> None:
-    """三个入口（gen / clip / story）共用的视频参数。
-
-    以前这段在三个子命令里各抄一遍，已经漂过：``--video-steps`` 的默认值
-    三处都是 8，配 4 步 LoRA 或基座都是错的。现在只写一份，步数由档位带出。
-    """
-    parser.add_argument(
-        "--video-steps", type=int, default=None,
-        help="视频采样步数。默认跟着 --video-lora 走"
-             "（8step=8 / 4step=4 / turbo-*=8 / none=20），显式给才覆盖",
-    )
-    parser.add_argument(
-        "--video-lora", choices=sorted(VIDEO_LORA_CHOICES), default="8step",
-        help="视频 Turbo LoRA 档位："
-             + " / ".join(f"{name}={steps}步"
-                          for name, (_file, steps) in VIDEO_LORA_CHOICES.items()),
-    )
-    parser.add_argument(
-        "--video-attention", default=graphs.VIDEO_SAMPLER["attention"],
-        help="视频注意力后端；传 default 用 ComfyUI 默认的 pytorch attention",
-    )
-    parser.add_argument(
-        "--video-sigma-shift", action="store_true",
-        help="显式接 MiniMaxH3SigmaShift（社区权重路线用，官方路线默认不接）",
-    )
-    parser.add_argument(
-        "--lora-low-vram", action="store_true",
-        help="MiniMaxH3TurboLoRA 用 low_vram（merge 进权重，峰值显存最低，"
-             "但量化基座上会明显变软；8GB 卡 OOM 时才开）",
-    )
-
-
-def _add_global_options(parser: argparse.ArgumentParser, *, suppress: bool) -> None:
-    """把全局参数挂到 parser 上。
-
-    ``suppress=True`` 用于子解析器：默认值设为 ``argparse.SUPPRESS``，
-    这样「用户没写这个参数」时 argparse **不会碰这个属性**，
-    主解析器已经解析出来的值就不会被子解析器的默认值覆盖。
-    效果是 ``h3 --comfy-root X doctor`` 和 ``h3 doctor --comfy-root X`` 都能用。
-    """
-    if suppress:
-        extra: dict[str, Any] = {"default": argparse.SUPPRESS}
-    else:
-        extra = {}
-
-    parser.add_argument(
-        "--comfy-root",
-        help="ComfyUI 安装目录（默认 C:\\ComfyUI）",
-        **({"default": str(Settings().comfy_root)} if not suppress else extra),
-    )
-    parser.add_argument(
-        "--server",
-        help="ComfyUI 地址（默认 http://127.0.0.1:8188）",
-        **({"default": Settings().server} if not suppress else extra),
-    )
-    parser.add_argument(
-        "--work-dir",
-        help="产物目录（默认 <仓库>/work）",
-        **({"default": str(Settings().work_dir)} if not suppress else extra),
-    )
-    parser.add_argument(
-        "--ref-max-side",
-        type=int,
-        help="参考图长边上限像素（0=不缩放）。压参考图能大幅降低条件序列长度，"
-             "在低内存机器上是最大的提速杠杆",
-        **({"default": Settings().ref_max_side} if not suppress else extra),
-    )
-    parser.add_argument(
-        "--timeout",
-        type=float,
-        help="单个任务的超时秒数（默认 3600）",
-        **({"default": Settings().timeout} if not suppress else extra),
-    )
-    parser.add_argument(
-        "-v", "--verbose", action="store_true",
-        help="输出详细日志",
-        **({"default": False} if not suppress else extra),
-    )
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="h3",
-        description="MiniMax H3 / H3-Image 短片自动化流水线",
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"h3 {__version__}",
-        help="打印版本号后退出",
-    )
-    _add_global_options(parser, suppress=False)
+    """构造命令行解析器。
 
-    # 子命令也接受同一批全局参数（用 SUPPRESS 避免默认值互相覆盖）
-    common = argparse.ArgumentParser(add_help=False)
-    _add_global_options(common, suppress=True)
-
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p = sub.add_parser("doctor", parents=[common], help="环境体检")
-    p.add_argument("--no-online", action="store_true", help="不检查 ComfyUI 服务")
-    p.set_defaults(func=cmd_doctor)
-
-    p = sub.add_parser("plan", parents=[common], help="查看制片计划")
-    p.add_argument("--json", action="store_true", help="输出 JSON")
-    p.set_defaults(func=cmd_plan)
-
-    p = sub.add_parser("models", parents=[common], help="模型清单")
-    p.add_argument("--verify", action="store_true", help="检查本地文件是否齐全")
-    p.add_argument("--json", action="store_true", help="输出 JSON")
-    p.set_defaults(func=cmd_models)
-
-    p = sub.add_parser("gen", parents=[common], help="生成产物")
-    p.add_argument("stage", choices=["assets", "shots", "video"])
-    p.add_argument("--only", help="只跑指定 id，逗号分隔（如 A1,S03）")
-    p.add_argument("--skip", help="跳过指定 id，逗号分隔")
-    p.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
-    p.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
-    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
-    _add_video_options(p)
-    p.set_defaults(func=cmd_gen)
-
-    p = sub.add_parser("dump-graph", parents=[common], help="打印某个任务的 API 图")
-    p.add_argument("--shot", help="镜头 id（如 S03）")
-    p.add_argument("--asset", help="资产 id（如 A1）")
-    p.set_defaults(func=cmd_dump_graph)
-
-    p = sub.add_parser(
-        "clip", parents=[common],
-        help="给一句提示词，出一段带原生音效的武侠片段（旁路入口，不碰 plan.py）",
-    )
-    p.add_argument("prompt", nargs="+", help="场景描述。可以不加引号，直接写一整句")
-    p.add_argument("--name", help="片段名（默认从提示词派生）")
-    p.add_argument("--ref", action="append",
-                   help="参考图路径，可重复。挂上人物图能锁住造型")
-    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
-                   help=f"视频帧数，必须落在 17k+5 网格（默认 {clip_mod.CLIP_FRAMES}）")
-    p.add_argument("--seed", type=int,
-                   help="种子（默认按提示词确定性派生，同样提示词出同样画面）")
-    p.add_argument("--motion", default="",
-                   help="额外的运动描述，只进视频段，不进首帧图")
-    p.add_argument("--sound", help="音效描述（默认按场景关键词自动派生）")
-    p.add_argument("--video-prompt", help="完整视频提示词（给了就原样使用，不再拼装）")
-    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
-                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
-    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
-                   help="首帧图宽度（32 的倍数）")
-    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
-                   help="首帧图高度（32 的倍数）")
-    p.add_argument("--skip-image", action="store_true",
-                   help="跳过首帧图，直接用已存在的 <name>.png 出视频")
-    p.add_argument("--normalize-lufs", type=float, default=0.0,
-                   help="音频目标响度（LUFS）。H3 原生音效电平偏低（实测 -42 LUFS），"
-                        "默认 0=不处理；想听清楚就传 -20 之类")
-    p.add_argument("--allow-shorter", action="store_true",
-                   help="显存不足时允许用「减帧数」这一档自动降级（会缩短成片，默认不允许）")
-    p.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
-    _add_video_options(p)
-    p.set_defaults(func=cmd_clip)
-
-    p = sub.add_parser(
-        "story", parents=[common],
-        help="给一段故事，自动拆成多个镜头逐个出片并串成一条",
-    )
-    p.add_argument("prompt", nargs="+", help="故事提示词。可以不加引号，直接写一整段")
-    p.add_argument("--name", help="片名（默认从提示词派生）")
-    p.add_argument("--ref", action="append",
-                   help="参考图路径，可重复。挂上人物图能锁住造型")
-    p.add_argument("--limit", type=int, default=0,
-                   help=f"最多几个场景。0=自动（自动也封顶 {storyboard_mod.MAX_SCENES}）")
-    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
-                   help=f"每镜帧数，必须落在 17k+5 网格（默认 {clip_mod.CLIP_FRAMES}）")
-    p.add_argument("--seed", type=int,
-                   help="种子（默认按每镜描述确定性派生，同样提示词出同样画面）")
-    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
-                   help="首帧图宽度（32 的倍数）")
-    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
-                   help="首帧图高度（32 的倍数）")
-    p.add_argument("--skip-image", action="store_true",
-                   help="跳过首帧图，直接用已存在的 <name>-NN.png 出视频")
-    p.add_argument("--style", help="风格底座：@default（默认武侠底座）/ @none（不加底座）"
-                                  "/ styles 目录下的名字（如 cyberpunk）/ 底座文件路径")
-    p.add_argument("--normalize-lufs", type=float, default=storyboard_mod.DEFAULT_STORY_LUFS,
-                   help=f"成片目标响度（LUFS）。默认 {storyboard_mod.DEFAULT_STORY_LUFS}"
-                        "（和 h3 assemble 的成片一致）；0 = 不处理")
-    p.add_argument("--allow-shorter", action="store_true",
-                   help="显存不足时允许逐镜用「减帧数」这一档自动降级"
-                        "（成片可能变短，默认不允许）")
-    p.add_argument("--force", action="store_true",
-                   help="已有镜头也重跑。默认按输入指纹跳过已完成的镜头"
-                        "（中途失败时重跑只补没跑完的）")
-    p.add_argument("--dry-run", action="store_true",
-                   help="只拆分并打印每镜的 API 图，不提交、不拼接、不联网")
-    _add_video_options(p)
-    p.set_defaults(func=cmd_story)
-
-    p = sub.add_parser(
-        "project", parents=[common],
-        help="项目模式：末帧接力的多镜短片（h3/projects/<name>.py）",
-    )
-    project_sub = p.add_subparsers(dest="project_command", required=True)
-
-    # 子命令也挂 common：``h3 project run dragon-inn --verbose`` 这种写法
-    # 和其它子命令保持一致（以前这里会报 unrecognized arguments）。
-    pp = project_sub.add_parser("list", parents=[common], help="列出所有项目")
-    pp.set_defaults(func=cmd_project_list)
-
-    pp = project_sub.add_parser("show", parents=[common],
-                                help="摊开一个项目的分镜与提示词")
-    pp.add_argument("name", help="项目名（如 dragon-inn）")
-    pp.add_argument("--prompts", action="store_true", help="连每镜的场景/运动/音效一起打出来")
-    pp.set_defaults(func=cmd_project_show)
-
-    pp = project_sub.add_parser(
-        "assets", parents=[common], help="生成项目自带的资产底图（定妆照）")
-    pp.add_argument("name", help="项目名（如 cyberpunk-duel）")
-    pp.add_argument("--only", help="只跑指定 id，逗号分隔（如 A6,A7）")
-    pp.add_argument("--skip", help="跳过指定 id，逗号分隔")
-    pp.add_argument("--force", action="store_true", help="忽略已有产物，强制重跑")
-    pp.add_argument("--seed-bump", type=int, default=0, help="seed 偏移量（用于换构图）")
-    pp.add_argument("--dry-run", action="store_true", help="只打印 API 图，不提交、不联网")
-    pp.set_defaults(func=cmd_project_assets)
-
-    pp = project_sub.add_parser(
-        "run", parents=[common],
-        help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
-    pp.add_argument("name", help="项目名（如 dragon-inn）")
-    pp.add_argument("--from", dest="start", type=int, default=1,
-                    help="从第几镜开始（1 起）。断点续跑用；越界直接报错")
-    pp.add_argument("--limit", type=int, default=0,
-                    help="最多跑几镜（在 --only/--skip 筛选之后）。0=全部")
-    pp.add_argument("--only", help="只跑指定镜 id，逗号分隔（如 S03,S05）")
-    pp.add_argument("--skip", help="跳过指定镜 id，逗号分隔")
-    pp.add_argument("--force", action="store_true",
-                    help="已有产物也重跑（改了提示词/返工时用；默认按输入指纹跳过）")
-    pp.add_argument("--out", help="成片名前缀（默认用项目名）")
-    pp.add_argument("--retries", type=int, default=3,
-                    help="单镜最多尝试几次（含第一次；重试前会清队列 + 卸显存）")
-    pp.add_argument("--no-assemble", action="store_true", help="只出片段，不拼成片")
-    pp.add_argument("--restart-each-shot", action="store_true",
-                    help="每镜之前重启一次 ComfyUI。8GB 卡上实测："
-                         "一个新实例的第一张图能成，之后必 OOM；"
-                         "每镜多约 45 秒换稳定")
-    pp.add_argument("--dry-run", action="store_true",
-                    help="只打印每镜的提示词，不提交、不联网")
-    pp.add_argument("--qa", action="store_true",
-                    help="成片后跑量化验收（静帧级镜头/跨镜色调漂移）；"
-                         "需要 numpy + Pillow，不达标时退出码为 1")
-    pp.set_defaults(func=cmd_project_run)
-
-    p = sub.add_parser(
-        "predict", parents=[common],
-        help="开跑前预估耗时（读 work/history.jsonl + docs/05 基线，不连 ComfyUI）",
-    )
-    predict_target = p.add_mutually_exclusive_group()
-    predict_target.add_argument("--project", help="预测某个项目（h3/projects/<name>.py）")
-    predict_target.add_argument("--story", help="预测一段故事：先按规则拆分，再算 N 镜的耗时")
-    predict_target.add_argument("--clip", action="store_true", help="预测单条 clip")
-    p.add_argument("--limit", type=int, default=0, help="--story 的场景数上限（0=自动）")
-    p.add_argument("--frames", type=int, default=clip_mod.CLIP_FRAMES,
-                   help=f"--clip / --story 的每镜帧数（默认 {clip_mod.CLIP_FRAMES}）")
-    p.add_argument("--ref", action="append", help="参考图路径，可重复（只用来数张数）")
-    p.add_argument("--width", type=int, default=clip_mod.CLIP_IMAGE_RES[0],
-                   help="首帧图宽度")
-    p.add_argument("--height", type=int, default=clip_mod.CLIP_IMAGE_RES[1],
-                   help="首帧图高度")
-    p.add_argument("--skip-image", action="store_true",
-                   help="--clip / --story 时跳过首帧图，只算视频")
-    p.add_argument("--history", help="历史文件路径（默认 <work>/history.jsonl）")
-    p.add_argument("--detail", action="store_true", help="逐个任务列出来，不只给阶段合计")
-    p.add_argument("--json", action="store_true", help="输出 JSON（给脚本用）")
-    p.set_defaults(func=cmd_predict)
-
-    p = sub.add_parser(
-        "web", parents=[common],
-        help="起浏览器输入页（需 pip install fastapi uvicorn python-multipart）",
-    )
-    p.add_argument("--host", default="127.0.0.1", help="监听地址，默认只绑本地")
-    p.add_argument("--port", type=int, default=8080, help="端口，默认 8080")
-    p.add_argument("--token", default=None,
-                   help="访问 token（默认读 H3_WEB_TOKEN；设了才启用访问控制）。"
-                        "非本机监听时强烈建议设置，第一次用 /?token=… 打开")
-    p.set_defaults(func=cmd_web)
-
-    p = sub.add_parser("assemble", parents=[common], help="合成成片")
-    p.add_argument("--out", help="输出路径")
-    p.add_argument("--ffmpeg", help="ffmpeg 可执行文件路径")
-    p.add_argument("--ffprobe", help="ffprobe 可执行文件路径")
-    p.add_argument("--fade-in", type=float, default=0.5, help="开头淡入秒数")
-    p.add_argument("--fade-out", type=float, default=0.5, help="结尾淡出秒数")
-    p.add_argument("--aspect", type=float, default=assemble_mod.DEFAULT_ASPECT,
-                   help="成片目标画幅比，如 2.35（0=不裁切，保留素材原始画幅）")
-    p.add_argument("--audio-target-lufs", type=float,
-                   default=assemble_mod.DEFAULT_AUDIO_TARGET_LUFS,
-                   help="音频响度目标（LUFS）。0=不做归一化。"
-                        "只往上抬且抬有限，保留剧本刻意安排的动态反差")
-    p.add_argument("--title", help="叠加的片名（需要 --title-font）")
-    p.add_argument("--title-font", help="字体文件路径（.ttf/.otf）")
-    p.add_argument("--keep-temp", action="store_true", help="保留中间文件")
-    p.set_defaults(func=cmd_assemble)
-
-    p = sub.add_parser("contact", parents=[common], help="生成产物缩略图墙")
-    p.set_defaults(func=cmd_contact)
-
-    p = sub.add_parser("all", parents=[common], help="一条龙：资产 → 分镜 → 视频 → 成片")
-    p.add_argument("--skip-video", action="store_true", help="只跑到分镜图")
-    p.add_argument("--fade-in", type=float, default=0.5)
-    p.add_argument("--fade-out", type=float, default=0.5)
-    p.add_argument("--title")
-    p.add_argument("--title-font")
-    p.set_defaults(func=cmd_all)
-
-    return parser
+    参数定义住在 :mod:`h3.cli_parser`；这里只把命令实现注册进去。
+    """
+    return cli_parser.build_parser({
+        "cmd_doctor": cmd_doctor,
+        "cmd_plan": cmd_plan,
+        "cmd_models": cmd_models,
+        "cmd_gen": cmd_gen,
+        "cmd_dump_graph": cmd_dump_graph,
+        "cmd_clip": cmd_clip,
+        "cmd_story": cmd_story,
+        "cmd_project_list": cmd_project_list,
+        "cmd_project_show": cmd_project_show,
+        "cmd_project_assets": cmd_project_assets,
+        "cmd_project_run": cmd_project_run,
+        "cmd_predict": cmd_predict,
+        "cmd_web": cmd_web,
+        "cmd_assemble": cmd_assemble,
+        "cmd_contact": cmd_contact,
+        "cmd_all": cmd_all,
+    })
 
 
 def main(argv: list[str] | None = None) -> int:

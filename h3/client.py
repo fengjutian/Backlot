@@ -289,6 +289,48 @@ class ComfyClient:
     def history(self, prompt_id: str) -> dict[str, Any]:
         return self._get_json(f"/history/{prompt_id}")
 
+    # ------------------------------------------------------------------
+    # 队列 / 显存 / 健康（公共面：别让调用方去摸 _get_json）
+    # ------------------------------------------------------------------
+
+    def queue(self) -> dict[str, Any]:
+        """当前队列（``queue_running`` / ``queue_pending``）。"""
+        return self._get_json("/queue")
+
+    def delete_queue(self, prompt_ids: list[str]) -> Any:
+        """从队列里删掉指定 prompt。"""
+        return self._post_json("/queue", {"delete": prompt_ids})
+
+    def free(self, *, timeout: float = 20.0) -> None:
+        """让 ComfyUI 卸载模型、释放显存。
+
+        ``POST /free`` 返回 200 + **空 body**，所以不能走
+        :meth:`_post_json`（它强制解析 JSON，会抛 ``JSONDecodeError``）。
+        """
+        req = urllib.request.Request(
+            self._url("/free"),
+            data=json.dumps({"unload_models": True, "free_memory": True}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read()
+
+    def health(self, *, timeout: float = 10.0) -> bool | None:
+        """CUDA 上下文还活着吗。
+
+        :return: ``True`` = 健康，``False`` = 明确 5xx，``None`` = 判断不了。
+        """
+        try:
+            req = urllib.request.Request(self._url("/system_stats"))
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status == 200
+        except urllib.error.HTTPError as exc:
+            return False if exc.code >= 500 else None
+        except Exception:  # noqa: BLE001 - 网络抖动也归到「判断不了」
+            return None
+
+
     def wait_for(
         self,
         prompt_id: str,

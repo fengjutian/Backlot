@@ -63,3 +63,34 @@ def test_missing_dependencies_raise_a_clear_error(monkeypatch):
     assert "pip install" in text
     assert "numpy" in text
 
+
+def test_measure_video_uses_rawvideo_and_keeps_only_the_mid_frame(tmp_path):
+    """不落逐帧 PNG；只有对照图要的中间帧按原分辨率抽一张。"""
+    import pytest
+
+    pytest.importorskip("numpy")
+    pytest.importorskip("PIL")
+
+    from h3 import assemble
+
+    try:
+        ffmpeg = assemble.find_ffmpeg()
+    except assemble.FfmpegError as exc:
+        pytest.skip(str(exc))
+
+    src = tmp_path / "moving.mp4"
+    assemble.run([
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1:r=24",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+    ])
+
+    keep = tmp_path / "keep"
+    metrics = qa.measure_video(ffmpeg, src, tmp_path, keep, label="S01")
+
+    assert metrics is not None
+    assert metrics.id == "S01"
+    assert metrics.frames >= 20
+    assert metrics.motion > 1.0, "测试图案逐帧变化，不该被判成静帧"
+    assert (keep / "S01-mid.png").is_file()
+    assert not list(tmp_path.glob("f*.png")), "不该再落逐帧 PNG"

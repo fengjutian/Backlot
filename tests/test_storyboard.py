@@ -319,6 +319,10 @@ def _stub_run_clip(monkeypatch: pytest.MonkeyPatch, settings, *, fail_index: int
         img.write_bytes(b"\x89PNG\r\n\x1a\n")
         vid.write_bytes(b"\x00\x00\x00\x18ftypmp42")
         ok = fail_index != len(calls) - 1
+        if kw.get("image_only"):
+            return clip_mod.ClipResult(
+                name, img, None, 1.0, ok, "ok" if ok else "boom", None, 0.0,
+            )
         return clip_mod.ClipResult(
             name, img, vid if ok else None, 1.0, ok,
             "ok" if ok else "boom", None, 0.0,
@@ -362,7 +366,8 @@ def test_run_story_generates_every_scene(monkeypatch, tmp_path):
 
     assert result.ok
     assert len(result.scenes) == 3
-    assert len(calls) == 3
+    # 两阶段：3 张图 + 3 段视频
+    assert len(calls) == 6
     assert result.final is not None and result.final.is_file()
     assert result.final.name == "story-test.mp4"
 
@@ -379,7 +384,8 @@ def test_run_story_applies_scene_cap(monkeypatch, tmp_path):
     result = storyboard.run_story(None, settings, core=text, name="story-cap")
 
     assert len(result.scenes) == storyboard.MAX_SCENES
-    assert len(calls) == storyboard.MAX_SCENES
+    # 两阶段：每镜两次调用（首帧图 + 视频）
+    assert len(calls) == storyboard.MAX_SCENES * 2
 
 
 def test_run_story_survives_a_failed_scene(monkeypatch, tmp_path):
@@ -489,7 +495,7 @@ def test_run_story_normalizes_only_the_final_film(monkeypatch, tmp_path):
         None, settings, core="剑出鞘。刺客倒地。", name="story-norm"
     )
 
-    assert len(clip_kwargs) == 2
+    assert len(clip_kwargs) == 4  # 2 镜 × 2 阶段
     assert all(kw.get("normalize_lufs") == 0.0 for kw in clip_kwargs)
     assert len(norm_calls) == 1
     assert norm_calls[0][0].name == "story-norm.mp4"
@@ -595,7 +601,7 @@ def test_story_resumes_completed_scenes_by_fingerprint(monkeypatch, tmp_path):
     )
 
     assert result.ok
-    assert captured == [True, True, True]
+    assert captured == [True] * 6  # 3 镜 × 2 阶段，两个阶段都续跑
 
 
 def test_story_force_disables_resume(monkeypatch, tmp_path):
@@ -621,4 +627,56 @@ def test_story_force_disables_resume(monkeypatch, tmp_path):
         name="story-force", force=True,
     )
 
-    assert captured == [False, False, False]
+    assert captured == [False] * 6  # 3 镜 × 2 阶段，--force 全部重跑
+
+def _phase_spy(monkeypatch, settings):
+    """记录每次 run_clip 的 (image_only, skip_image)。"""
+    seen: list[tuple[bool, bool]] = []
+    base = storyboard.clip_mod.run_clip
+
+    def spy(client, settings_, *, core, name="clip", **kw):
+        seen.append((bool(kw.get("image_only")), bool(kw.get("skip_image"))))
+        return base(client, settings_, core=core, name=name, **kw)
+
+    monkeypatch.setattr(storyboard.clip_mod, "run_clip", spy)
+    return seen
+
+
+def test_phase_split_runs_all_images_then_all_videos(monkeypatch, tmp_path):
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    _stub_run_clip(monkeypatch, settings)
+    _capture_concat(monkeypatch)
+    _stub_normalize(monkeypatch)
+    seen = _phase_spy(monkeypatch, settings)
+
+    result = storyboard.run_story(
+        None, settings, core="剑出鞘。刺客冲上。他挥剑斩击。", name="story-phase",
+    )
+
+    assert result.ok
+    # 前三镜只出图，后三镜只出视频——不是逐镜交替
+    assert seen[:3] == [(True, False)] * 3
+    assert seen[3:] == [(False, True)] * 3
+
+
+def test_no_phase_split_keeps_the_old_interleaved_order(monkeypatch, tmp_path):
+    from h3.config import Settings
+
+    settings = Settings(work_dir=tmp_path)
+    settings.ensure_dirs()
+    _stub_run_clip(monkeypatch, settings)
+    _capture_concat(monkeypatch)
+    _stub_normalize(monkeypatch)
+    seen = _phase_spy(monkeypatch, settings)
+
+    result = storyboard.run_story(
+        None, settings, core="剑出鞘。刺客冲上。他挥剑斩击。",
+        name="story-single", phase_split=False,
+    )
+
+    assert result.ok
+    assert len(seen) == 3
+    assert all(pair == (False, False) for pair in seen)

@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .assets import Asset
 
@@ -26,7 +26,6 @@ from .assets import Asset
 @dataclass(frozen=True)
 class Shot:
     """一个镜头。分镜图是它的静态底子，视频是它的动态版本。"""
-
     id: str
     title: str
     start: float
@@ -56,18 +55,6 @@ class Shot:
     def shot_index(self) -> int:
         """``[Shot N]`` 里的 N，1 起。"""
         return [s.id for s in SHOTS].index(self.id) + 1
-
-
-@dataclass(frozen=True)
-class Timeline:
-    """整片的时间轴。"""
-
-    fps: int = 24
-    shots: tuple[Shot, ...] = field(default_factory=tuple)
-
-    @property
-    def duration(self) -> float:
-        return round(sum(s.duration for s in self.shots), 3)
 
 
 # --------------------------------------------------------------------------
@@ -588,11 +575,3 @@ def resolve_refs(ids: tuple[str, ...]) -> list[str]:
             raise KeyError(f"未知参考图 id: {ref!r}（可用: {', '.join(ASSET_BY_ID)}）")
         out.append(ref)
     return out
-
-
-def all_shot_ids() -> list[str]:
-    return [s.id for s in SHOTS]
-
-
-def all_asset_ids() -> list[str]:
-    return [a.id for a in ASSETS]

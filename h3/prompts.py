@@ -74,12 +74,6 @@ STYLE_BIBLE = (
 #: 2.35:1 宽银幕分镜额外追加的这一句
 ANAMORPHIC = "Anamorphic 2.35:1 widescreen cinema framing."
 
-#: 全片统一的胶片色彩约束（写进正向描述，不作为负向提示词）
-PALETTE = (
-    "Colour palette restricted to ochre, earthy brown, slate grey, pale jade green and "
-    "misty white, low saturation, no teal and orange grading."
-)
-
 
 def compose(core: str, *, anamorphic: bool = False, style: str | None = STYLE_BIBLE) -> str:
     """把主体描述、宽银幕声明与风格底座拼成最终提示词。

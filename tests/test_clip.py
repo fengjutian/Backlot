@@ -478,3 +478,72 @@ def test_normalize_audio_on_real_file(tmp_path):
     assert after > before + 5
     # 抬完应该逼近目标（受 +20dB 上限约束）
     assert after <= -20.0 + 1.0
+
+# --------------------------------------------------------------------------
+# 显存守卫 / 两阶段
+# --------------------------------------------------------------------------
+
+
+def test_guard_checks_both_stages(tmp_path, monkeypatch):
+    from h3.config import Settings
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        clip.session, "ensure_ready",
+        lambda *a, **k: calls.append(1) or True,
+    )
+    settings = Settings(work_dir=tmp_path)
+    result = clip.run_clip(
+        _FakeClient(), settings, core="a lone swordswoman",
+        name="guarded", guard=True,
+    )
+
+    assert result.ok
+    assert len(calls) == 2, "首帧图 + 视频各守一次"
+
+
+def test_guard_is_off_by_default(tmp_path, monkeypatch):
+    from h3.config import Settings
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        clip.session, "ensure_ready",
+        lambda *a, **k: calls.append(1) or True,
+    )
+    clip.run_clip(
+        _FakeClient(), Settings(work_dir=tmp_path),
+        core="a lone swordswoman", name="plain",
+    )
+
+    assert calls == []
+
+
+def test_guard_failure_stops_before_submitting(tmp_path, monkeypatch):
+    from h3.config import Settings
+
+    monkeypatch.setattr(clip.session, "ensure_ready", lambda *a, **k: False)
+    client = _FakeClient()
+    result = clip.run_clip(
+        client, Settings(work_dir=tmp_path),
+        core="a lone swordswoman", name="blocked", guard=True,
+    )
+
+    assert not result.ok
+    assert "未就绪" in result.detail
+    assert client.queued == []
+
+
+def test_image_only_stops_after_the_first_frame(tmp_path):
+    from h3.config import Settings
+
+    client = _FakeClient()
+    result = clip.run_clip(
+        client, Settings(work_dir=tmp_path),
+        core="a lone swordswoman", name="only-image", image_only=True,
+    )
+
+    assert result.ok
+    assert result.image is not None and result.image.is_file()
+    assert result.video is None
+    assert result.frames == 0
+    assert len(client.queued) == 1, "只该提交首帧图"

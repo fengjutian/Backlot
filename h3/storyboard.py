@@ -47,7 +47,9 @@ from typing import Sequence
 
 from . import assemble as assemble_mod
 from . import clip as clip_mod
+from . import degrade as degrade_mod
 from . import graphs
+from . import session
 from .client import ComfyClient
 from .config import Settings
 
@@ -521,6 +523,9 @@ def run_story(
     sigma_shift: bool = False,
     allow_shorter: bool = False,
     force: bool = False,
+    phase_split: bool = True,
+    retries: int = 2,
+    guard: bool = True,
     log=lambda _s: None,
     on_scene=None,
 ) -> StoryResult:
@@ -540,6 +545,14 @@ def run_story(
         :attr:`h3.clip.ClipResult.frames` 为准。
     :param force: 已有镜头也重跑。默认按输入指纹跳过——8 镜跑到第 7 镜失败，
         重跑只补最后一镜，不用再烧前 6 镜。
+    :param phase_split: 两阶段批处理：先跑完 N 张首帧图，再统一跑 N 段视频。
+        逐镜「图→视频→图→视频」会让图像模型和视频模型来回换进换出；
+        两阶段只在阶段边界换一次。输出完全等价（同样的提示词/种子），
+        所以可以用 ``--no-phase-split`` 做 A/B 对比。
+    :param retries: 单镜最多尝试几次（含第一次）。只有**显存不足**才重试，
+        重试前会清队列 + 卸显存。
+    :param guard: 每阶段提交前等「队列空 + 空闲显存够」（:mod:`h3.session`）。
+        两阶段模式下只在每个阶段的**第一镜**打开，同阶段内不反复卸模型。
     :param style: 风格底座。``None`` = 不加底座；默认是 :data:`h3.prompts.STYLE_BIBLE`。
         换题材时用 :func:`h3.prompts.resolve_style` 读 ``styles/<name>.txt``。
     :param on_scene: 进度回调 ``(index, status, SceneResult)``。
@@ -552,64 +565,163 @@ def run_story(
 
     # 产物全部平铺在 clips_dir 下——``/media/{name}`` 只能读一层，
     # 平铺了网页端取产物才不用另外开路由。
-    results: list[SceneResult] = []
-    for scene in scenes:
-        scene_name = f"{scene.index:02d}"
-        log(f"[{scene.index}/{len(scenes)}] {scene.shot_type} · {scene.description[:28]}")
-        if on_scene is not None:
-            on_scene(scene.index, "running", None)
+    results_by_index: dict[int, SceneResult] = {}
+
+    def _run_scene(
+        scene: Scene,
+        *,
+        image_only: bool = False,
+        skip_image_stage: bool = False,
+        guard_stage: bool = False,
+        guard_video_stage: bool = False,
+    ):
+        return clip_mod.run_clip(
+            client,
+            settings,
+            core=scene.prompt_core,
+            name=f"{name}-{scene.index:02d}",
+            refs=refs,
+            frames=frames,
+            # 种子按「场景描述 + 序号」派生：同一场景在同一条故事里永远同一画面，
+            # 换个故事顺序或换个种子才会变。
+            seed=None if seed is None else seed + scene.index * 977,
+            motion=scene.motion,
+            soundscape=scene.soundscape,
+            style=style,
+            width=width,
+            height=height,
+            steps=steps,
+            lora_name=lora_name,
+            attention=attention,
+            sigma_shift=sigma_shift,
+            skip_image=skip_image_stage,
+            image_only=image_only,
+            dry_run=dry_run,
+            allow_shorter=allow_shorter,
+            # 逐镜**不**归一化——留到成片那一步统一做，
+            # 否则镜与镜之间的强弱对比会被拉平。
+            normalize_lufs=0.0,
+            # 默认按指纹跳过已完成的镜头：跑到第 7 镜失败时，
+            # 重跑只补最后那几镜（8 镜全量重烧约 25 分钟）。
+            skip_existing=not force,
+            guard=guard_stage,
+            guard_video=guard_video_stage,
+            log=log,
+        )
+
+    def _attempt(scene: Scene, **kwargs):
+        """单镜执行 + OOM 重试（只有显存不足才重试，API 图被拒重试没意义）。"""
         try:
-            result = clip_mod.run_clip(
-                client,
-                settings,
-                core=scene.prompt_core,
-                name=f"{name}-{scene_name}",
-                refs=refs,
-                frames=frames,
-                # 种子按「场景描述 + 序号」派生：同一场景在同一条故事里永远同一画面，
-                # 换个故事顺序或换个种子才会变。
-                seed=None if seed is None else seed + scene.index * 977,
-                motion=scene.motion,
-                soundscape=scene.soundscape,
-                style=style,
-                width=width,
-                height=height,
-                steps=steps,
-                lora_name=lora_name,
-                attention=attention,
-                sigma_shift=sigma_shift,
-                skip_image=skip_image,
-                dry_run=dry_run,
-                allow_shorter=allow_shorter,
-                # 逐镜**不**归一化——留到成片那一步统一做，
-                # 否则镜与镜之间的强弱对比会被拉平。
-                normalize_lufs=0.0,
-                # 默认按指纹跳过已完成的镜头：跑到第 7 镜失败时，
-                # 重跑只补最后那几镜（8 镜全量重烧约 25 分钟）。
-                skip_existing=not force,
+            return session.run_with_retry(
+                lambda: _run_scene(scene, **kwargs),
+                attempts=max(1, retries),
+                should_retry=lambda result: (
+                    not result.ok and degrade_mod.is_oom(result.detail)
+                ),
+                before_retry=lambda: session.prepare_retry(client, log=log),
                 log=log,
             )
         except Exception as exc:  # noqa: BLE001 - 单镜失败不该炸掉整条
-            failed = SceneResult(scene, False, f"{type(exc).__name__}: {exc}"[:300])
-            results.append(failed)
-            if on_scene is not None:
-                on_scene(scene.index, "error", failed)
-            log(f"  场景 {scene.index} 失败: {exc}")
-            continue
+            return clip_mod.ClipResult(
+                name=f"{name}-{scene.index:02d}",
+                ok=False,
+                detail=f"{type(exc).__name__}: {exc}"[:300],
+            )
 
-        scene_result = SceneResult(
-            scene,
-            result.ok,
-            result.detail,
-            result.seconds,
-            result.image,
-            result.video,
+    def _store(
+        scene: Scene,
+        result,
+        *,
+        status: str,
+        previous: SceneResult | None = None,
+    ) -> SceneResult:
+        image = result.image if result.image is not None else (
+            previous.image if previous is not None else None
         )
-        results.append(scene_result)
+        record = SceneResult(
+            scene, result.ok, result.detail, result.seconds, image, result.video,
+        )
+        results_by_index[scene.index] = record
         if on_scene is not None:
-            on_scene(scene.index, "done" if result.ok else "error", scene_result)
+            on_scene(scene.index, status, record)
         if not result.ok:
             log(f"  场景 {scene.index} 失败: {result.detail}")
+        return record
+
+    if phase_split and not skip_image:
+        # ---- 阶段 A：所有首帧图 ----
+        log(f"阶段 A：首帧图 ×{len(scenes)}（先图后视频，减少模型切换）")
+        phase_started = time.time()
+        image_ok: dict[int, bool] = {}
+        first_a = True
+        for scene in scenes:
+            log(f"[A {scene.index}/{len(scenes)}] "
+                f"{scene.shot_type} · {scene.description[:28]}")
+            if on_scene is not None:
+                on_scene(scene.index, "running", None)
+            result = _attempt(
+                scene,
+                image_only=True,
+                # 同一阶段内连续提交不要反复卸模型，只在第一镜守一次。
+                guard_stage=guard and first_a,
+                guard_video_stage=False,
+            )
+            first_a = False
+            image_ok[scene.index] = result.ok
+            partial = SceneResult(
+                scene, result.ok, result.detail, result.seconds, result.image, None,
+            )
+            results_by_index[scene.index] = partial
+            # 首帧图一出来就先推给网页端（"running" 而不是 "done"，视频还没跑）。
+            if on_scene is not None:
+                on_scene(scene.index, "running" if result.ok else "error", partial)
+            if not result.ok:
+                log(f"  场景 {scene.index} 首帧图失败: {result.detail}")
+        log(f"阶段 A 完成：{time.time() - phase_started:.1f}s")
+
+        # ---- 阶段 B：所有视频 ----
+        pending = sum(1 for ok in image_ok.values() if ok)
+        log(f"阶段 B：视频 ×{pending}")
+        phase_started = time.time()
+        first_b = True
+        for scene in scenes:
+            if not image_ok.get(scene.index):
+                continue
+            previous = results_by_index.get(scene.index)
+            log(f"[B {scene.index}/{len(scenes)}] 视频")
+            result = _attempt(
+                scene,
+                skip_image_stage=True,
+                guard_stage=False,
+                guard_video_stage=guard and first_b,
+            )
+            first_b = False
+            _store(
+                scene, result,
+                status="done" if result.ok else "error",
+                previous=previous,
+            )
+        log(f"阶段 B 完成：{time.time() - phase_started:.1f}s")
+    else:
+        # 单趟模式：逐镜「图 → 视频」，每镜两次模型切换（A/B 对照用）。
+        for scene in scenes:
+            log(f"[{scene.index}/{len(scenes)}] "
+                f"{scene.shot_type} · {scene.description[:28]}")
+            if on_scene is not None:
+                on_scene(scene.index, "running", None)
+            result = _attempt(
+                scene,
+                skip_image_stage=skip_image,
+                guard_stage=guard,
+                guard_video_stage=guard,
+            )
+            _store(scene, result, status="done" if result.ok else "error")
+
+    results = [
+        results_by_index[scene.index]
+        for scene in scenes
+        if scene.index in results_by_index
+    ]
 
     # dry-run 下每镜只打印了 API 图，没有真正的视频文件，没得可拼。
     if dry_run:
