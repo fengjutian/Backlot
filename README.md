@@ -193,6 +193,7 @@ python -m h3 story "竹林深处，斗笠剑客独自伫立，极远景。然后
 ```powershell
 python -m h3 project list                      # 有哪些项目
 python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
+python -m h3 project assets cyberpunk-duel     # 生成项目自带的定妆照
 python -m h3 -v project run dragon-inn         # 跑
 python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 ```
@@ -203,6 +204,14 @@ python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 | --- | --- | --- |
 | 参考图 | 资产底图，每镜独立挂 | **上一镜的视频末帧** |
 | 人物一致性 | 靠参考图锚定，实测会换脸换装 | 靠接力锚定，天然连贯 |
+
+**资产跟着项目走。** 项目可以自带资产底图（定妆照），定义写在
+`h3/projects/<name>.py` 的 `Project(assets=(...))` 里，用
+`h3 project assets <name>` 生成，产物落在 `work/assets/`。
+换题材时不必去改《空山剑影》的制片计划（`h3/plan.py`）——那是武侠底座、
+武侠人物，把赛博剑客挂在那张计划底下是错的归属。
+**定妆照和成片必须共用同一份底座**（`Asset.style`），底座换了，
+脸认准了但调子会分家，第一镜会把人物重掷一遍。
 
 龙门客栈第一版（8 镜各自独立生成）量化之后：5 镜帧间差异 < 2.0（静帧级），
 人物在镜与镜之间换脸换装，主体 RGB 均值从 170 漂到 93——读起来就是幻灯片。
