@@ -138,7 +138,7 @@ class ClipRequest(BaseModel):
     height: int = Field(864, description="首帧图高度，32 的倍数")
     style: str = Field(
         "", max_length=300,
-        description="风格底座：留空=默认武侠；@none=不加；styles 名字或文件路径",
+        description="风格包：留空=默认武侠；@none=不加；styles 目录 id 或路径",
     )
 
 
@@ -160,7 +160,7 @@ class StoryRequest(BaseModel):
     height: int = Field(864, description="每镜首帧图高度，32 的倍数")
     style: str = Field(
         "", max_length=300,
-        description="风格底座：留空=默认武侠；@none=不加；styles 名字或文件路径",
+        description="风格包：留空=默认武侠；@none=不加；styles 目录 id 或路径",
     )
 
 

@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 665 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 666 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -119,7 +119,7 @@ minimax-h3/
 │   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          665 项 pytest 回归测试
+└── tests/                          666 项 pytest 回归测试
 ```
 
 ---
@@ -158,12 +158,13 @@ python -m h3 clip "the same woman from {P1} running fast along a moonlit rooftop
     --ref work\assets\A1.png --name rooftop --motion "she runs fast, the camera tracks her"
 ```
 
-它自动完成「首帧图（2048×864）→ 图生视频（1216×512 / 73 帧 / 24fps / **带原生音效**）」两步，
-风格底座与成片流水线**逐字共用同一份** `STYLE_BIBLE`，两边的片子调子不会飘。
-产物落在 `work/clip/`。
+它自动完成「首帧图（2048×864）→ 图生视频（1216×512 / 73 帧 / 24fps / **带原生音效**）」两步。
+不写 `--style` 时和成片流水线**逐字共用**默认 `STYLE_BIBLE`；写了
+`--style noir-1940s` 之类的风格包，图片、视频头部、音效会一起换。
+产物落在 `work/clip/`，非默认风格自动加 `@<id>` 后缀。
 
 > 三条铁律和成片流水线完全一致：场景描述不写 `no XXX`、帧数落在 `17k+5` 网格、
-> 风格底座逐字复用。
+> 风格包正文逐字复用。
 
 ### 旁路入口：`h3 story` —— 给一段故事，自动分镜并串成一条
 
@@ -383,7 +384,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 665 项测试
+python -m pytest tests -q      # 666 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

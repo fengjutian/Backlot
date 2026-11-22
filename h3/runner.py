@@ -426,7 +426,6 @@ def run_assets(
             "stage": history_mod.STAGE_ASSETS,
             "id": asset.id,
             "prompt": asset_prompt(asset, default_style=default_style),
-            "style": style_id,
             "width": asset.width,
             "height": asset.height,
             "seed": asset.seed + seed_bump,
@@ -484,7 +483,6 @@ def run_shots(
             "stage": history_mod.STAGE_SHOTS,
             "id": shot.id,
             "prompt": shot_prompt(shot),
-            "style": prompts.DEFAULT_STYLE_PACK.id,
             "width": shot.width,
             "height": shot.height,
             "seed": shot.seed + seed_bump,
@@ -587,7 +585,6 @@ def run_videos(
             "attention": attention,
             "sigma_shift": sigma_shift,
             "turbo_low_vram": turbo_low_vram,
-            "style": prompts.DEFAULT_STYLE_PACK.id,
         })
 
     stage = _Stage(

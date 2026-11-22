@@ -37,8 +37,7 @@ class Asset(MediaSpec):
         其他名字 = 去 :data:`h3.prompts.STYLES_DIR` 里找。
 
         换题材时**资产和分镜必须共用同一份底座**——否则定妆照和成片
-        的调子会飘。``styles/cyberpunk-blade-runner.txt`` 就是给
-        A6/A7 用的。
+        的调子会飘。``styles/cyberpunk-blade-runner/`` 就是给 A6/A7 用的。
     """
 
     #: 资产图必须有确定的种子（要能复现）。

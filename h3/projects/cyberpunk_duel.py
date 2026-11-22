@@ -4,7 +4,7 @@
 ------------
 
 《银翼杀手》(1982) 式的 1982 科幻：**琥珀配青**、雨夜湿地面反光、
-体积蒸汽、35mm 变形宽银幕。底座是 :file:`styles/cyberpunk-blade-runner.txt`，
+体积蒸汽、35mm 变形宽银幕。底座是 :file:`styles/cyberpunk-blade-runner/`，
 **逐字复用**，全片共用这一份。
 
 两个角色
@@ -45,7 +45,7 @@
 底座与空镜
 ----------
 
-末镜是空镜：**零参考图 + 换 :file:`styles/no-figures-cyberpunk.txt` 底座**
+末镜是空镜：**零参考图 + 换 :file:`styles/no-figures-cyberpunk/` 底座**
 （删掉默认底座里 ``futuristic 1980s costumes of long trench coats and
 industrial workwear`` 这句——它和武侠底座的 ``Peking opera inspired stylized
 martial poses`` 一样是**人物激活器**，会把穿风衣的人拉进空镜），

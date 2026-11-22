@@ -111,7 +111,13 @@ def derive_soundscape(
     内置武侠规则，保持旧行为。这里**没有**用 LLM——关键词映射是确定性的。
     """
     pack = prompts.coerce_style(style)
-    rules = pack.sound_rules if pack is not None and pack.sound_rules else prompts.WUXIA_SOUND_RULES
+    if pack is not None and pack.sound_rules:
+        rules = pack.sound_rules
+    elif pack is not None and not pack.builtin and pack.default_sound:
+        # 目录式风格包只给了兜底、没给关键词：不要拿武侠规则去污染它。
+        rules = ()
+    else:
+        rules = prompts.WUXIA_SOUND_RULES
     parts = style_packs.sound_phrase(rules, core)
     if not parts:
         default = (
@@ -375,7 +381,7 @@ def run_clip(
     video_path = clips_dir / f"{name}.mp4"
 
     #: 这次产物的输入指纹。参数没变才允许复用（``skip_existing``）。
-    key = manifest.fingerprint({
+    key_fields = {
         "kind": "clip",
         "image_prompt": texts.image,
         "video_prompt": texts.video,
@@ -388,12 +394,15 @@ def run_clip(
         "attention": attention,
         "sigma_shift": sigma_shift,
         "turbo_low_vram": turbo_low_vram,
-        "style": style_packs.style_id(style_pack),
-        "style_hash": style_packs.style_hash(style_pack),
         # --skip-image 时视频的输入是磁盘上那张图，它的内容也算输入。
         "image": manifest.file_digest(image_path) if skip_image else "",
         "refs": [(Path(p).name, manifest.file_digest(p)) for p in refs],
-    })
+    }
+    # 默认武侠保持旧 key，避免升级后所有旧 clip 都被判为「参数已变」。
+    if style_pack is not None and not style_pack.is_default:
+        key_fields["style"] = style_packs.style_id(style_pack)
+        key_fields["style_hash"] = style_packs.style_hash(style_pack)
+    key = manifest.fingerprint(key_fields)
 
     if (skip_existing and not dry_run and video_path.is_file()
             and video_path.stat().st_size > 1000):

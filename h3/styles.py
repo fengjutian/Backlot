@@ -101,7 +101,7 @@ def _style_payload(pack: StylePack) -> dict:
 def style_hash(pack: StylePack | None) -> str:
     """风格包内容指纹。``None`` 也有稳定的空指纹。"""
     if pack is None:
-        return hashlib.sha256(b"@none").hexdigest()
+        return hashlib.sha256(STYLE_NONE.encode("utf-8")).hexdigest()
     data = json.dumps(
         _style_payload(pack), ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )

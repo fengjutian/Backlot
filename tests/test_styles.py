@@ -216,6 +216,20 @@ def test_web_styles_api_lists_builtin_and_disk(tmp_path: Path):
     assert all({"id", "title", "description"} <= set(row) for row in payload["styles"])
 
 
+def test_cli_styles_list_show_check(capsys):
+    from h3 import cli
+
+    assert cli.main(["styles", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "noir-1940s" in out
+    assert "wuxia" in out
+
+    assert cli.main(["styles", "show", "wuxia"]) == 0
+    assert "胡金铨" in capsys.readouterr().out
+
+    assert cli.main(["styles", "check"]) == 0
+
+
 def test_cli_clip_adds_style_suffix_in_dry_run(tmp_path: Path, capsys):
     from h3 import cli
 
@@ -241,4 +255,3 @@ def test_cli_story_adds_style_suffix_in_dry_run(tmp_path: Path, capsys):
     assert code == 0
     out = capsys.readouterr().out
     assert "@noir-1940s" in out
-

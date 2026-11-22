@@ -169,7 +169,7 @@ def substitute_pictures(prompt: str, count: int) -> str:
 # ``STYLE_DEFAULT`` / ``STYLE_NONE`` 从 h3.styles 导入；这里不再重复定义。
 
 
-def resolve_style_pack(name: str | None) -> StylePack | None:
+def resolve_style_pack(name: str | StylePack | None) -> StylePack | None:
     """把风格名字解析成 :class:`StylePack`。
 
     * ``None`` → ``None``（调用方自己决定，不隐式加底座）；

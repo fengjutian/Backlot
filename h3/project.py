@@ -62,8 +62,8 @@ from .media import MediaSpec
 #: 项目文件所在目录
 PROJECTS_DIR = Path(__file__).resolve().parent / "projects"
 
-#: 风格底座文件所在目录（项目里的 ``style="cyberpunk"`` 指向
-#: ``styles/cyberpunk.txt``）
+#: 风格底座文件所在目录（项目里的 ``style="noir-1940s"`` 指向
+#: ``styles/noir-1940s/style.toml``；旧 ``styles/<name>.txt`` 也认）
 STYLES_DIR = prompts_mod.STYLES_DIR
 
 #: 默认帧率
@@ -136,7 +136,8 @@ class ProjectShot(MediaSpec):
 class Project:
     """一条短片。
 
-    :param style: 风格底座名字（``styles/<name>.txt``）。``None`` = 用默认底座。
+    :param style: 风格包名字（``styles/<name>/style.toml`` 或旧
+        ``styles/<name>.txt``）。``None`` = 用默认武侠底座。
     :param assets: **这个项目自带的资产底图**（定妆照之类）。
 
         项目模式原本没有这一项——项目只能引用 ``work/assets/`` 里
@@ -214,7 +215,8 @@ def resolve_style(name: str | None) -> str | None:
     """把风格底座名字解析成底座文本。
 
     见 :func:`h3.prompts.resolve_style`——``@default`` 是默认武侠底座，
-    ``@none`` 是明确不要底座，名字指向 ``styles/<name>.txt``，
+    ``@none`` 是明确不要底座，名字指向 ``styles/<name>/style.toml``
+    或旧 ``styles/<name>.txt``，
     路径则直接读那个文件。
     """
     return prompts_mod.resolve_style(name)

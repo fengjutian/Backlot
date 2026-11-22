@@ -227,7 +227,7 @@ def _shot_fingerprint(
         )
     ref_paths += [settings.assets_dir / f"{ref_id}.png" for ref_id in shot.asset_refs]
 
-    return manifest.fingerprint({
+    key_fields = {
         "kind": "project-shot",
         "core": shot.core,
         "motion": shot.motion,
@@ -238,14 +238,17 @@ def _shot_fingerprint(
         "height": shot.height,
         "frames": shot.frames,
         "seed": seed,
-        "style": style_packs.style_id(style),
-        "style_hash": style_packs.style_hash(style),
+        # 保留旧 key 的底座文本（默认武侠 = STYLE_BIBLE），避免升级后全部重跑。
+        "style": style.prompt if style is not None else "",
         "refs": [(path.name, manifest.file_digest(path)) for path in ref_paths],
         "lora": graphs.VIDEO_LORA_8STEP,
         "steps": graphs.VIDEO_SAMPLER["steps"],
         # 项目模式永远不许减帧，指纹里写死，避免以后改了默认值还以为能复用。
         "allow_shorter": False,
-    })
+    }
+    if style is not None and not style.is_default:
+        key_fields["style_hash"] = style_packs.style_hash(style)
+    return manifest.fingerprint(key_fields)
 
 
 def run_project(
