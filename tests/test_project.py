@@ -1078,3 +1078,52 @@ def test_pull_relay_uses_each_shots_relay_at(tmp_path, monkeypatch):
     project_runner._pull_relay("ffmpeg", tmp_path, "demo", shot, tmp_path / "v.mp4",
                                lambda _s: None)
     assert seen == [-0.5]
+
+def test_fingerprint_includes_ref_max_side(tmp_path):
+    """改 --ref-max-side 会改变画面，必须让断点续跑失效。"""
+    from h3.config import Settings
+
+    shot = project.ProjectShot(id="S01", title="x", core="a scene", motion="walks")
+    a = Settings(work_dir=tmp_path, ref_max_side=0)
+    b = Settings(work_dir=tmp_path, ref_max_side=1024)
+    key_a = project_runner._shot_fingerprint(
+        a, [shot], 0, "demo", shot, None, 1,
+    )
+    key_b = project_runner._shot_fingerprint(
+        b, [shot], 0, "demo", shot, None, 1,
+    )
+    assert key_a != key_b
+
+def test_still_shot_is_not_qa_retried(run_env, monkeypatch):
+    """expected_motion="still" 的镜头只量、不重拍。"""
+    from h3 import qa
+
+    env = run_env
+    monkeypatch.setattr(
+        qa, "measure_video",
+        lambda *a, **k: qa.ShotMetrics("S01", 39, 1.0, 1.0, 100.0, (100, 100, 100)),
+    )
+    proj = project.Project(
+        name="fake", title="Fake",
+        shots=(project.ProjectShot(id="S01", title="亮相", core="a pose",
+                                   motion="she holds", expected_motion="still"),),
+    )
+    result = project_runner.run_project(
+        None, env["settings"], proj, qa_retry=2, log=env["logs"].append,
+    )
+    assert len(env["clip_calls"]) == 1
+    assert result.shots[0].ok
+    assert result.shots[0].qa_attempts == 0
+    assert result.shots[0].qa_motion == 1.0
+    assert any("有意静止" in line for line in env["logs"])
+
+
+def test_shot_ref_max_side_override_reaches_run_clip(run_env):
+    env = run_env
+    proj = project.Project(
+        name="fake", title="Fake",
+        shots=(project.ProjectShot(id="S01", title="x", core="a scene",
+                                   motion="walks", ref_max_side=768),),
+    )
+    project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
+    assert env["clip_calls"][0]["ref_max_side"] == 768

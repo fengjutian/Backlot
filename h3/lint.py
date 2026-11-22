@@ -29,6 +29,11 @@ from . import project as project_mod
 _NEG_EN = re.compile(r"\b(no|not|without|never|avoid|excluding)\b", re.I)
 _NEG_CN = re.compile(r"(不要|没有|无人|无一人|不见|不含|不出现)")
 _PLACEHOLDER = re.compile(r"\{P(\d+)\}")
+#: 依赖「同一个女人/男人」的相对描述，但没声明角色——接力帧主体一换就翻车。
+_WEAK_IDENTITY = re.compile(
+    r"\bsame (woman|man|character|figure|swordswoman|swordsman|girl|boy)\b",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -81,7 +86,15 @@ def lint_project(project: project_mod.Project) -> list[Issue]:
                     "error", shot.id, f"角色 {character_id} 的 look 是空的",
                 ))
 
-        # 3) 占位符与参考图数量
+        # 3) 弱身份描述：只写 same woman/man，却没声明 characters
+        if not shot.characters and _WEAK_IDENTITY.search(shot.core):
+            issues.append(Issue(
+                "warn", shot.id,
+                "core 用「same woman/man」这类相对身份描述，却没声明 characters；"
+                "接力帧主体一换就可能换人，建议注入逐字 look",
+            ))
+
+        # 4) 占位符与参考图数量
         refs_count = len(shot.refs)
         used = [int(match) for match in _PLACEHOLDER.findall(shot.core)]
         if used and max(used) > refs_count:

@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 684 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 699 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -121,7 +121,7 @@ minimax-h3/
 │   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          684 项 pytest 回归测试
+└── tests/                          699 项 pytest 回归测试
 ```
 
 ---
@@ -229,9 +229,13 @@ python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 > **角色圣经 + 静态检查**：项目可声明 `Character(id=..., look=..., anchor=...)`，
 > 镜头写 `characters=("ling-shuang",)`，`shot_core()` 会把 look 逐字注入——
 > 只写「same woman from {P1}」在接力帧主体不确定时会换人（S03 实测）。
+> 实测**只加 look、保留单参考**就能把 S03 修回女侠；再加 A1 第二锚点会把
+> 单镜从 4–9 分钟拖到 15+ 分钟，8GB 卡不划算，锚点只在确实需要时加。
 > `h3 project lint <name>` 在提交前检查否定词、`{P2}` 占位符与参考图数量、
 > 未知资产 id、第一镜 `prev`、`relay_at` 越界等；有 error 时退出码 1。
 > `ProjectShot.relay_at` 可指定「结尾前多少秒」抽接力帧，默认 `-0.08`。
+> `expected_motion="still"` 标记刻意静止的镜头，`--qa-retry` 只量不重拍；
+> `ref_max_side` 可按镜头压小参考图（挂第二锚点时建议 768）。
 
 **它和 `h3 plan` 的根本区别在参考图的来源**：
 
@@ -409,7 +413,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 684 项测试
+python -m pytest tests -q      # 699 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

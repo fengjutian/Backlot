@@ -125,13 +125,13 @@ _SHOTS = (
         id="S03",
         title="闪避",
         frames=39,
-        # 第二锚点：A1 定妆照（脸 + 米白麻衣上半身）。
-        # 只靠 prev 时，上一镜末帧里的男番子占中心，S03 直接被换成了男性。
-        refs=("prev", "A1"),
+        # 单参考（prev）+ 角色 look 就够：实测 look-only 首帧已把女侠拉回来。
+        # 加 A1 第二锚点会让单镜从 ~4–9 分钟拖到 15+ 分钟，8GB 卡不划算。
+        refs=("prev",),
         characters=("ling-shuang",),
+        ref_max_side=1024,
         core=(
-            "Medium shot inside the same inn hall, the same woman from {P1}, "
-            "with the same face and the same off-white linen robe as in {P2}, "
+            "Medium shot inside the same inn hall, the same woman from {P1} "
             "pivoting hard aside as a curved sabre cuts past her shoulder, her "
             "Ming dynasty straight jian sweeping up to counter, dust lifting "
             "off the floorboards, the same costume and the same firelight as "
@@ -272,6 +272,7 @@ _SHOTS = (
         id="S08",
         title="俯视反打",
         frames=39,
+        expected_motion="still",
         # **必须挂定妆照 A1。** 上一镜是「握刀的手」特写，接力帧里根本
         # 没有女侠——只写 "the same woman from {P1}" 的话，模型会把那只
         # 褐色的手认成主体，画出一个穿褐衣的番子（实测就是这么漂的）。
@@ -382,6 +383,7 @@ _SHOTS = (
         id="S12",
         title="空镜 · 余韵",
         frames=39,
+        expected_motion="still",
         refs=(),
         style="no-figures-wuxia",
         core=(

@@ -241,6 +241,7 @@ def _shot_fingerprint(
     *,
     motion: str | None = None,
     core: str | None = None,
+    ref_max_side: int | None = None,
 ) -> str:
     """这一镜产物的输入指纹。
 
@@ -273,6 +274,10 @@ def _shot_fingerprint(
         "refs": [(path.name, manifest.file_digest(path)) for path in ref_paths],
         "lora": graphs.VIDEO_LORA_8STEP,
         "steps": graphs.VIDEO_SAMPLER["steps"],
+        # 参考图缩放会改变条件序列长度，也改变画面，必须参与指纹。
+        "ref_max_side": (
+            settings.ref_max_side if ref_max_side is None else ref_max_side
+        ),
         # 项目模式永远不许减帧，指纹里写死，避免以后改了默认值还以为能复用。
         "allow_shorter": False,
     }
@@ -429,6 +434,11 @@ def run_project(
             style = project_style
         # 角色圣经注入：把声明角色的 look 逐字拼进 core（已存在则不重复）。
         core = project_mod.shot_core(project, shot)
+        # 参考图缩放：镜头可以单独覆盖（挂锚点图时压小，避免两张 2048）。
+        ref_side = (
+            shot.ref_max_side if shot.ref_max_side is not None
+            else settings.ref_max_side
+        )
 
         video_path = settings.clips_dir / f"{label}.mp4"
         image_path = settings.clips_dir / f"{label}.png"
@@ -452,7 +462,8 @@ def run_project(
 
         seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(core)
         key = _shot_fingerprint(settings, all_shots, shot_index, prefix,
-                                shot, style, seed, core=core)
+                                shot, style, seed, core=core,
+                                ref_max_side=ref_side)
 
         # ---- 已有产物：比指纹，不只看文件在不在 ----
         if not force and video_path.is_file() and video_path.stat().st_size > 1000:
@@ -583,6 +594,7 @@ def run_project(
                         style=style,
                         width=shot.width,
                         height=shot.height,
+                        ref_max_side=ref_side,
                         skip_image=skip_image,
                         # 项目模式**永远**不许减帧：时轴是写死的（docs/03 的卡秒剧本），
                         # 悄悄缩短一镜会让整条片子的卡点全错。
@@ -621,6 +633,10 @@ def run_project(
             if motion_value is None:
                 break
             qa_motion = motion_value
+            if shot.expected_motion == "still":
+                log(f"    本镜标记为有意静止（帧间差异 {motion_value:.2f}），"
+                    "不做静帧重拍")
+                break
             if motion_value >= qa_mod.STILL_THRESHOLD:
                 break
             if qa_attempts >= qa_retry:
@@ -658,6 +674,7 @@ def run_project(
         final_key = _shot_fingerprint(
             settings, all_shots, shot_index, prefix, shot, style,
             best_seed, motion=best_motion, core=core,
+            ref_max_side=ref_side,
         )
         manifest.mark(settings.clips_dir, video_path.name, final_key)
         _pull_relay(ffmpeg, relay, prefix, shot, clip_result.video, log)

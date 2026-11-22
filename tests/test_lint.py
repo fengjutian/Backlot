@@ -80,3 +80,12 @@ def test_builtin_projects_pass_lint():
         issues = lint.lint_project(project.load_project(name))
         errors = [issue for issue in issues if issue.level == "error"]
         assert not errors, (name, [issue.render() for issue in errors])
+
+def test_invalid_expected_motion_is_rejected():
+    with pytest.raises(ValueError, match="expected_motion"):
+        ProjectShot(id="S01", title="x", core="a scene", expected_motion="freeze")
+
+
+def test_negative_ref_max_side_is_rejected():
+    with pytest.raises(ValueError, match="ref_max_side"):
+        ProjectShot(id="S01", title="x", core="a scene", ref_max_side=-1)

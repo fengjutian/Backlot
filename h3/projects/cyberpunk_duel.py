@@ -156,6 +156,7 @@ _SHOTS = (
         id="S01",
         title="立 · 对峙",
         frames=39,
+        expected_motion="still",
         # 首镜挂两张定妆照：这一镜必须同时建立两个人，接力帧还不存在。
         # {P1}=剑客定妆照，{P2}=仿生战士定妆照。
         refs=("A6", "A7"),
@@ -271,6 +272,7 @@ _SHOTS = (
         id="S05",
         title="收 · 仿生战士倒地",
         frames=39,
+        expected_motion="still",
         refs=("prev",),
         core=(
             "Wide shot in " + PLACE + ", the same pale biomechanical android "
@@ -300,6 +302,7 @@ _SHOTS = (
         id="S06",
         title="空镜 · 余韵",
         frames=39,
+        expected_motion="still",
         refs=(),
         style="no-figures-cyberpunk",
         core=(

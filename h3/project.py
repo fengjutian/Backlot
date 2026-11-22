@@ -116,6 +116,12 @@ class ProjectShot(MediaSpec):
         :func:`shot_core` 会把角色的 ``look`` 逐字拼进 core。
     :param relay_at: 这一镜**产出**的接力帧取结尾前多少秒（默认 -0.08）。
         上一镜末帧里主体不对时，可以取早一点的帧。
+    :param expected_motion: ``"action"``（默认）或 ``"still"``。
+        ``still`` 表示这一镜本来就应该静（英雄亮相、空镜、凝视），
+        ``--qa-retry`` 不会把它当静帧重拍；QA 报告仍会量出实际运动量。
+    :param ref_max_side: 这一镜参考图长边上限；``None`` = 用全局
+        ``settings.ref_max_side``。挂第二张锚点图时用它单独压小，避免
+        「两张 2048 参考图」把单镜拖到 15+ 分钟。
     :param style: 覆盖项目级风格底座的名字。``None`` = 用项目级的。
     :param video_prompt: 完全覆盖视频提示词。给了就原样使用，
         ``{P1}`` **不会**被替换成 ``<Picture 1>``，要自己写。
@@ -132,6 +138,8 @@ class ProjectShot(MediaSpec):
     video_prompt: str | None = None
     characters: tuple[str, ...] = ()
     relay_at: float = -0.08
+    expected_motion: str = "action"
+    ref_max_side: int | None = None
 
     def __post_init__(self) -> None:
         if not valid_frames(self.frames):
@@ -145,6 +153,15 @@ class ProjectShot(MediaSpec):
             raise ValueError(
                 f"镜 {self.id} 的 relay_at={self.relay_at} 必须在 [-3, 0] 内"
                 "（负数 = 结尾前多少秒）"
+            )
+        if self.expected_motion not in {"still", "action"}:
+            raise ValueError(
+                f"镜 {self.id} 的 expected_motion="
+                f"{self.expected_motion!r}，只能是 'still' / 'action'"
+            )
+        if self.ref_max_side is not None and self.ref_max_side < 0:
+            raise ValueError(
+                f"镜 {self.id} 的 ref_max_side={self.ref_max_side} 不能为负"
             )
 
     @property

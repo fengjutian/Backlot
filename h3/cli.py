@@ -733,10 +733,12 @@ def cmd_project_lint(args: argparse.Namespace) -> int:
         _echo(issue.render())
     errors, warnings = lint_mod.summarize(issues)
     _echo("")
-    _echo(f"结论：{errors} 个错误，{warnings} 个提醒")
     if errors:
+        _echo(f"结论：{errors} 个错误，{warnings} 个提醒")
         _echo("先修 error 再出片；warn 不阻塞，但建议看一眼。")
-    return 1 if errors else 0
+        return 1
+    _echo(f"OK：{project.title} 通过（{warnings} 个提醒）")
+    return 0
 
 
 def cmd_project_assets(args: argparse.Namespace) -> int:
