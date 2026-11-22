@@ -31,6 +31,7 @@ from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, history as history_mod, plan, prompts as prompts_mod, runner
 from . import lock as lock_mod
+from . import lint as lint_mod
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
@@ -706,7 +707,7 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         for index, (_, _, shot) in enumerate(project.timeline(), start=1):
             _echo("-" * 78)
             _echo(f"[{index}] {shot.id} · {shot.title}")
-            _echo(f"  场景：{shot.core}")
+            _echo(f"  场景：{project_mod.shot_core(project, shot)}")
             if shot.motion:
                 _echo(f"  运动：{shot.motion}")
             if shot.sound:
@@ -714,6 +715,28 @@ def cmd_project_show(args: argparse.Namespace) -> int:
             if shot.music:
                 _echo(f"  配乐：{shot.music}")
     return 0
+
+
+def cmd_project_lint(args: argparse.Namespace) -> int:
+    """``h3 project lint <name>`` —— 提交前静态检查（不连 ComfyUI）。"""
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    issues = lint_mod.lint_project(project)
+    if not issues:
+        _echo(f"OK：{project.title} 通过（{len(project.shots)} 镜）")
+        return 0
+    for issue in issues:
+        _echo(issue.render())
+    errors, warnings = lint_mod.summarize(issues)
+    _echo("")
+    _echo(f"结论：{errors} 个错误，{warnings} 个提醒")
+    if errors:
+        _echo("先修 error 再出片；warn 不阻塞，但建议看一眼。")
+    return 1 if errors else 0
 
 
 def cmd_project_assets(args: argparse.Namespace) -> int:
@@ -1199,6 +1222,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_story": cmd_story,
         "cmd_project_list": cmd_project_list,
         "cmd_project_show": cmd_project_show,
+        "cmd_project_lint": cmd_project_lint,
         "cmd_project_assets": cmd_project_assets,
         "cmd_project_run": cmd_project_run,
         "cmd_predict": cmd_predict,

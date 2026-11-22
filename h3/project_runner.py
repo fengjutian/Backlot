@@ -165,13 +165,18 @@ def shot_video_prompt(
     index: int,
     *,
     style: StylePack | None = None,
+    core: str | None = None,
 ) -> str | None:
-    """这一镜的视频提示词。``None`` = 走 clip 的默认模板。"""
+    """这一镜的视频提示词。``None`` = 走 clip 的默认模板。
+
+    :param core: 已注入角色 look 的最终 core；``None`` = 用 ``shot.core``。
+    """
     if shot.video_prompt:
         return shot.video_prompt
     if not (shot.sound or shot.music):
         return None
-    scene = f"{shot.core}, {shot.motion}" if shot.motion else shot.core
+    scene_core = shot.core if core is None else core
+    scene = f"{scene_core}, {shot.motion}" if shot.motion else scene_core
     header = (
         style.video_header if style is not None and style.video_header
         else clip_mod.VIDEO_HEADER
@@ -191,15 +196,27 @@ def relay_dir(settings: Settings) -> Path:
     return path
 
 
-def extract_last_frame(ffmpeg: str, video: Path, dest: Path) -> Path:
-    """把一段视频的最后一帧抽成 PNG。"""
+def extract_last_frame(
+    ffmpeg: str,
+    video: Path,
+    dest: Path,
+    at: float = -0.08,
+) -> Path:
+    """把一段视频的某一帧抽成 PNG（默认最后一帧）。
+
+    :param at: 相对结尾的秒数，负数（如 ``-0.6`` = 结尾前 0.6 秒）。
+        上一镜末帧主体不对时，可以用 ``ProjectShot.relay_at`` 取早一点的帧。
+    """
+    offset = float(at)
+    if offset >= 0:
+        offset = -0.001
     subprocess.run(
-        [ffmpeg, "-y", "-sseof", "-0.08", "-i", str(video),
+        [ffmpeg, "-y", "-sseof", f"{offset:.3f}", "-i", str(video),
          "-frames:v", "1", "-update", "1", str(dest)],
         capture_output=True,
     )
     if not dest.is_file():
-        raise RuntimeError(f"抽不出末帧：{video}")
+        raise RuntimeError(f"抽不出接力帧：{video}")
     return dest
 
 
@@ -223,12 +240,12 @@ def _shot_fingerprint(
     seed: int,
     *,
     motion: str | None = None,
+    core: str | None = None,
 ) -> str:
     """这一镜产物的输入指纹。
 
     接力帧按**内容**参与哈希：上一镜重拍之后末帧变了，这一镜就该重跑。
-    ``motion`` 用于 QA 重拍后的最终指纹（此时 motion 是加强过的版本，
-    不能再用 ``shot.motion``）。
+    ``motion`` / ``core`` 用于 QA 重拍或角色注入后的最终指纹。
     """
     ref_paths: list[Path] = []
     if shot.relays and shot_index > 0:
@@ -240,11 +257,13 @@ def _shot_fingerprint(
 
     key_fields = {
         "kind": "project-shot",
-        "core": shot.core,
+        "core": shot.core if core is None else core,
         "motion": shot.motion if motion is None else motion,
         "sound": shot.sound,
         "music": shot.music,
-        "video_prompt": shot_video_prompt(shot, shot_index + 1, style=style),
+        "video_prompt": shot_video_prompt(
+            shot, shot_index + 1, style=style, core=core,
+        ),
         "width": shot.width,
         "height": shot.height,
         "frames": shot.frames,
@@ -408,6 +427,8 @@ def run_project(
             style = prompts_mod.resolve_style_pack(shot.style)
         else:
             style = project_style
+        # 角色圣经注入：把声明角色的 look 逐字拼进 core（已存在则不重复）。
+        core = project_mod.shot_core(project, shot)
 
         video_path = settings.clips_dir / f"{label}.mp4"
         image_path = settings.clips_dir / f"{label}.png"
@@ -417,10 +438,10 @@ def run_project(
         # 不去解析真实文件——否则离线 dry-run 会在第二镜就报「参考图缺失」。
         if dry_run:
             texts = clip_mod.compose_clip_prompts(
-                shot.core,
+                core,
                 refs_count=_expected_refs(shot),
                 motion=shot.motion,
-                video_prompt=shot_video_prompt(shot, index, style=style),
+                video_prompt=shot_video_prompt(shot, index, style=style, core=core),
                 soundscape=shot.sound or None,
                 style=style,
             )
@@ -429,9 +450,9 @@ def run_project(
                                            "dry-run"))
             continue
 
-        seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(shot.core)
+        seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(core)
         key = _shot_fingerprint(settings, all_shots, shot_index, prefix,
-                                shot, style, seed)
+                                shot, style, seed, core=core)
 
         # ---- 已有产物：比指纹，不只看文件在不在 ----
         if not force and video_path.is_file() and video_path.stat().st_size > 1000:
@@ -551,13 +572,13 @@ def run_project(
                     clip_result = clip_mod.run_clip(
                         client,
                         settings,
-                        core=shot.core,
+                        core=core,
                         name=label,
                         refs=refs,
                         frames=shot.frames,
                         seed=current_seed,
                         motion=current_motion,
-                        video_prompt=shot_video_prompt(shot, index, style=style),
+                        video_prompt=shot_video_prompt(shot, index, style=style, core=core),
                         soundscape=shot.sound or None,
                         style=style,
                         width=shot.width,
@@ -636,7 +657,7 @@ def run_project(
         # QA 重拍会换 seed/motion，所以指纹按**最终生效**的那组记。
         final_key = _shot_fingerprint(
             settings, all_shots, shot_index, prefix, shot, style,
-            best_seed, motion=best_motion,
+            best_seed, motion=best_motion, core=core,
         )
         manifest.mark(settings.clips_dir, video_path.name, final_key)
         _pull_relay(ffmpeg, relay, prefix, shot, clip_result.video, log)
@@ -747,7 +768,7 @@ def _pull_relay(ffmpeg: str, relay: Path, prefix: str,
     """抽末帧，作为下一镜的接力源。"""
     try:
         dest = relay / f"{prefix}-{shot.id}-last.png"
-        extract_last_frame(ffmpeg, video, dest)
-        log(f"    接力帧 -> {dest.name}")
+        extract_last_frame(ffmpeg, video, dest, at=shot.relay_at)
+        log(f"    接力帧 -> {dest.name}（结尾前 {abs(shot.relay_at):.2f}s）")
     except Exception as exc:  # noqa: BLE001
         log(f"    抽末帧失败：{exc}")

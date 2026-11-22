@@ -79,6 +79,26 @@ def valid_frames(frames: int) -> bool:
     return frames >= FRAME_GRID_BASE and (frames - FRAME_GRID_BASE) % FRAME_GRID_STEP == 0
 
 
+@dataclass(frozen=True)
+class Character:
+    """项目的「角色圣经」：一个角色的外观锚点。
+
+    为什么需要它：项目镜头只有 ``core`` 文案，写到「同一个女人」时模型
+    只能靠参考图猜；参考图里谁占画面中心，下一镜就可能变成谁（实测
+    S02 末帧男番子居中，S03 女侠直接被换成男性）。
+
+    所以把外观**逐字**写进角色，镜头声明 ``characters=("ling-shuang",)``
+    后由 :func:`shot_core` 注入；``anchor`` 是可选的全/半身资产 id，
+    高风险镜头可以把它加进 ``refs`` 做第二锚点。
+    """
+
+    id: str
+    #: 6–15 个具体 token，逐字复用（不要写“same woman”这种相对描述）。
+    look: str
+    #: 可选锚点资产 id（如 ``"A1"`` 半身 / ``"A2"`` 四视图）。
+    anchor: str | None = None
+
+
 @dataclass(frozen=True, kw_only=True)
 class ProjectShot(MediaSpec):
     """项目里的一个镜头。
@@ -92,6 +112,10 @@ class ProjectShot(MediaSpec):
     :param music: 这一镜的非叙事配乐（写进 ``non_diegetic_music``）。
     :param refs: 参考图。可以是资产 id（``"A1"``），也可以是 ``"prev"``
         表示接力上一镜的末帧。
+    :param characters: 这一镜出现的角色 id（见 :class:`Project.characters`）。
+        :func:`shot_core` 会把角色的 ``look`` 逐字拼进 core。
+    :param relay_at: 这一镜**产出**的接力帧取结尾前多少秒（默认 -0.08）。
+        上一镜末帧里主体不对时，可以取早一点的帧。
     :param style: 覆盖项目级风格底座的名字。``None`` = 用项目级的。
     :param video_prompt: 完全覆盖视频提示词。给了就原样使用，
         ``{P1}`` **不会**被替换成 ``<Picture 1>``，要自己写。
@@ -106,6 +130,8 @@ class ProjectShot(MediaSpec):
     sound: str = ""
     music: str = ""
     video_prompt: str | None = None
+    characters: tuple[str, ...] = ()
+    relay_at: float = -0.08
 
     def __post_init__(self) -> None:
         if not valid_frames(self.frames):
@@ -115,6 +141,11 @@ class ProjectShot(MediaSpec):
             )
         if not self.core.strip():
             raise ValueError(f"镜 {self.id} 的场景描述不能为空")
+        if not (-3.0 <= self.relay_at <= 0.0):
+            raise ValueError(
+                f"镜 {self.id} 的 relay_at={self.relay_at} 必须在 [-3, 0] 内"
+                "（负数 = 结尾前多少秒）"
+            )
 
     @property
     def duration(self) -> float:
@@ -157,6 +188,7 @@ class Project:
     style: str | None = None
     assets: tuple[Asset, ...] = ()
     asset_refs: tuple[str, ...] = ()
+    characters: tuple[Character, ...] = ()
     target_lufs: float = -20.0
     note: str = ""
 
@@ -173,6 +205,21 @@ class Project:
             if asset.id in asset_ids:
                 raise ValueError(f"项目 {self.name} 里资产 id 重复：{asset.id}")
             asset_ids.add(asset.id)
+        character_ids: set[str] = set()
+        for character in self.characters:
+            if character.id in character_ids:
+                raise ValueError(
+                    f"项目 {self.name} 里角色 id 重复：{character.id}"
+                )
+            if not character.look.strip():
+                raise ValueError(f"角色 {character.id} 的 look 不能为空")
+            character_ids.add(character.id)
+        for shot in self.shots:
+            for character_id in shot.characters:
+                if character_id not in character_ids:
+                    raise ValueError(
+                        f"镜 {shot.id} 引用了未定义的角色 {character_id!r}"
+                    )
 
     @property
     def duration(self) -> float:
@@ -194,6 +241,13 @@ class Project:
         for a in self.assets:
             if a.id == asset_id:
                 return a
+        return None
+
+    def character(self, character_id: str) -> Character | None:
+        """按 id 找角色。找不到返回 ``None``。"""
+        for c in self.characters:
+            if c.id == character_id:
+                return c
         return None
 
     def timeline(self) -> list[tuple[float, float, ProjectShot]]:
@@ -292,3 +346,19 @@ def load_project(name: str) -> Project:
             f"项目名不一致：文件叫 {path.stem}.py，但 PROJECT.name 是 {project.name}"
         )
     return project
+
+
+def shot_core(project: Project, shot: ProjectShot) -> str:
+    """镜头的最终场景描述：core + 声明角色的 look（逐字去重）。
+
+    角色 look 只追加一次；如果 core 里已经手工写了同一段 look，不会重复。
+    """
+    text = shot.core.strip()
+    for character_id in shot.characters:
+        character = project.character(character_id)
+        if character is None:
+            continue
+        look = character.look.strip()
+        if look and look not in text:
+            text = f"{text}, {look}"
+    return text

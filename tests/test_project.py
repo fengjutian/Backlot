@@ -558,11 +558,13 @@ def test_cli_project_assets_parser():
     assert args.only == "A6,A7"
 
 
-def test_cli_project_assets_without_assets_fails(capsys):
+def test_cli_project_assets_without_assets_fails(tmp_path, capsys):
     """没自带资产的项目要**说清楚**，而不是悄悄去生成 plan 的资产。"""
     from h3 import cli
 
-    assert cli.main(["project", "assets", "dragon-inn"]) == 1
+    assert cli.main([
+        "project", "assets", "dragon-inn", "--work-dir", str(tmp_path),
+    ]) == 1
     assert "没有自带资产" in capsys.readouterr().out
 
 
@@ -1048,3 +1050,31 @@ def test_on_shot_callback_fires_per_shot(run_env):
     assert [s.id for s in seen] == ["S01"]
     assert seen[0].ok
     assert result.shots[0].id == "S01"
+
+def test_extract_last_frame_honours_relay_at(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        Path(args[-1]).write_bytes(b"png")
+        calls.append(args)
+
+    monkeypatch.setattr(project_runner.subprocess, "run", fake_run)
+    dest = tmp_path / "last.png"
+    project_runner.extract_last_frame("ffmpeg", tmp_path / "v.mp4", dest, at=-0.6)
+    assert "-0.600" in calls[0]
+    assert dest.is_file()
+
+
+def test_pull_relay_uses_each_shots_relay_at(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_extract(ffmpeg, video, dest, at=-0.08):
+        seen.append(at)
+        return dest
+
+    monkeypatch.setattr(project_runner, "extract_last_frame", fake_extract)
+    shot = project.ProjectShot(id="S02", title="x", core="a scene", motion="walks",
+                               relay_at=-0.5)
+    project_runner._pull_relay("ffmpeg", tmp_path, "demo", shot, tmp_path / "v.mp4",
+                               lambda _s: None)
+    assert seen == [-0.5]

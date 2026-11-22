@@ -161,7 +161,7 @@ def test_parser_has_story_subcommand():
     assert args.prompt == ["一段故事"]
 
 
-def test_story_prints_split_before_generating(monkeypatch, capsys):
+def test_story_prints_split_before_generating(tmp_path, monkeypatch, capsys):
     """拆分结果必须在开跑**之前**打印出来。
 
     一次 8 个场景 ≈ 45 分钟，看不到拆成什么样就没法判断值不值。
@@ -173,7 +173,7 @@ def test_story_prints_split_before_generating(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_client", _boom)
 
     with pytest.raises(SystemExit):
-        cli.main(["story", "剑出鞘。刺客冲上来。"])
+        cli.main(["story", "剑出鞘。刺客冲上来。", "--work-dir", str(tmp_path)])
 
     out = capsys.readouterr().out
     assert "场景 1" in out
@@ -181,7 +181,7 @@ def test_story_prints_split_before_generating(monkeypatch, capsys):
     assert "Extreme wide establishing shot" in out
 
 
-def test_story_limit_caps_scene_count(monkeypatch, capsys):
+def test_story_limit_caps_scene_count(tmp_path, monkeypatch, capsys):
     def _boom(settings):
         raise SystemExit("no comfy")
 
@@ -189,7 +189,7 @@ def test_story_limit_caps_scene_count(monkeypatch, capsys):
 
     text = "。".join(f"场景{i}剑客独立" for i in range(1, 20))
     with pytest.raises(SystemExit):
-        cli.main(["story", text, "--limit", "3"])
+        cli.main(["story", text, "--limit", "3", "--work-dir", str(tmp_path)])
 
     out = capsys.readouterr().out
     assert "场景 3" in out
@@ -416,3 +416,15 @@ def test_web_refuses_public_bind_without_token(capsys, tmp_path, monkeypatch):
     text = capsys.readouterr().out
     assert "拒绝启动" in text
     assert "--allow-insecure" in text
+
+def test_project_lint_runs(capsys):
+    assert cli.main(["project", "lint", "dragon-inn"]) == 0
+    assert "通过" in capsys.readouterr().out
+
+
+def test_cli_project_lint_parser():
+    parser = cli.build_parser()
+    args = parser.parse_args(["project", "lint", "dragon-inn"])
+    assert args.command == "project"
+    assert args.project_command == "lint"
+    assert args.name == "dragon-inn"

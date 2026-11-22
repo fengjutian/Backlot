@@ -35,7 +35,7 @@
 
 import dataclasses
 
-from h3.project import Project, ProjectShot
+from h3.project import Character, Project, ProjectShot
 
 #: 全片首帧图直接用**视频的原生分辨率** 1216×512。
 #:
@@ -43,6 +43,27 @@ from h3.project import Project, ProjectShot
 #: 而 8GB 卡上这块最吃紧（采样激活 + VAE 解码）。
 #: 顺带把参考图也压下去：参考图按 VAE 潜空间 token 数参与注意力。
 FIRST_FRAME_RES = (1216, 512)
+
+#: 角色圣经：每镜声明 ``characters=(...)``，由 ``shot_core`` 逐字注入。
+#: 只写「same woman」在接力帧主体不确定时会换人（S03 实测）。
+LING_SHUANG_LOOK = (
+    "a 26-year-old East Asian woman with an oval face, long slender "
+    "willow-leaf eyebrows, sharp upturned phoenix eyes, black hair in a high "
+    "topknot secured by a plain dark wooden hairpin, wearing an undyed "
+    "off-white coarse linen cross-collar robe with a charcoal-grey cloth sash "
+    "and narrow cloth wrist guards"
+)
+DONGCHANG_AGENT_LOOK = (
+    "a lean sinister Dongchang secret agent with a gaunt male face, thin "
+    "braided hair tucked under a tall pointed brown felt hat, a narrow-sleeved "
+    "tea-brown hemp robe belted at the waist, white leather boots and a curved "
+    "Ming saber"
+)
+
+CHARACTERS = (
+    Character(id="ling-shuang", look=LING_SHUANG_LOOK, anchor="A1"),
+    Character(id="dongchang-agent", look=DONGCHANG_AGENT_LOOK, anchor="A4"),
+)
 
 _SHOTS = (
     ProjectShot(
@@ -104,9 +125,13 @@ _SHOTS = (
         id="S03",
         title="闪避",
         frames=39,
-        refs=("prev",),
+        # 第二锚点：A1 定妆照（脸 + 米白麻衣上半身）。
+        # 只靠 prev 时，上一镜末帧里的男番子占中心，S03 直接被换成了男性。
+        refs=("prev", "A1"),
+        characters=("ling-shuang",),
         core=(
-            "Medium shot inside the same inn hall, the same woman from {P1} "
+            "Medium shot inside the same inn hall, the same woman from {P1}, "
+            "with the same face and the same off-white linen robe as in {P2}, "
             "pivoting hard aside as a curved sabre cuts past her shoulder, her "
             "Ming dynasty straight jian sweeping up to counter, dust lifting "
             "off the floorboards, the same costume and the same firelight as "
@@ -279,19 +304,19 @@ _SHOTS = (
         title="最后一击",
         frames=39,
         refs=("prev",),
+        characters=("ling-shuang", "dongchang-agent"),
         core=(
             "Medium action shot inside the same inn hall, the same woman from "
-            "{P1}, the young swordswoman in her pale off-white hemp robe with "
-            "a dark leather belt, swinging her Ming dynasty straight jian in "
-            "a wide arc, the blade striking the last standing Dongchang agent "
-            "in the chest, his brown robe, his curved sabre knocked flying out "
-            "of his hand, dust and smoke bursting around them, the same "
+            "{P1} in her pale off-white hemp robe, driving her Ming dynasty "
+            "straight jian in one horizontal slash across the chest of the last "
+            "standing Dongchang agent, a gaunt male agent in a tea-brown hemp "
+            "robe and a tall pointed brown felt hat, his curved sabre spinning "
+            "out of his hand, dust and smoke bursting around them, the same "
             "lamplit hall and the same costumes"
         ),
         motion=(
-            "the jian sweeps through in one wide arc, the sabre is struck "
-            "out of his hand and spins away, the agent staggers back, the "
-            "camera tracks the swing"
+            "one horizontal slash, the sabre is struck out of the agent's hand "
+            "and spins away, the camera tracks the blade"
         ),
         sound=(
             "a heavy impact on the body, a sabre ringing through the air and "
@@ -405,6 +430,7 @@ PROJECT = Project(
     shots=_SHOTS,
     style="@default",
     asset_refs=("A1",),
+    characters=CHARACTERS,
     target_lufs=-20.0,
     note=(
         "12 镜 × 39 帧 = 468 帧 = 19.5 秒。末帧接力，"

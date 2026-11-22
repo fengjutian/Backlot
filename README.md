@@ -106,6 +106,7 @@ minimax-h3/
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
 │   ├── history.py                  本机耗时历史 + 开跑前预估（按生产阶段取样）
 │   ├── manifest.py                 产物输入指纹（改提示词/种子后不再误跳过）
+│   ├── lint.py                     项目静态检查（角色 look / 占位符 / 参考图 / relay_at）
 │   ├── qa.py                       量化验收（静帧/色调/人物一致性），可选 numpy+Pillow
 │   ├── degrade.py                  OOM 阶梯降级（参考图 → 分辨率 → 帧数）
 │   ├── cli.py                      命令行入口（命令实现）
@@ -207,6 +208,7 @@ python -m h3 story "竹林深处，斗笠剑客独自伫立，极远景。然后
 ```powershell
 python -m h3 project list                      # 有哪些项目
 python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
+python -m h3 project lint dragon-inn           # 提交前静态检查（不连 ComfyUI）
 python -m h3 project assets cyberpunk-duel     # 生成项目自带的定妆照
 python -m h3 -v project run dragon-inn         # 跑
 python -m h3 -v project run dragon-inn --draft # 草稿：跳过首帧图，约半小时看节奏
@@ -223,6 +225,13 @@ python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 > 产物带 `-draft` 后缀、不覆盖正式成片；挑出要精修的镜头后用
 > `--only` + `--force` 重跑。`--qa-retry N` 会在每镜生成后量帧间差异，
 > 低于 2.0 判静帧并自动换 seed 重拍，最多 N 次。
+>
+> **角色圣经 + 静态检查**：项目可声明 `Character(id=..., look=..., anchor=...)`，
+> 镜头写 `characters=("ling-shuang",)`，`shot_core()` 会把 look 逐字注入——
+> 只写「same woman from {P1}」在接力帧主体不确定时会换人（S03 实测）。
+> `h3 project lint <name>` 在提交前检查否定词、`{P2}` 占位符与参考图数量、
+> 未知资产 id、第一镜 `prev`、`relay_at` 越界等；有 error 时退出码 1。
+> `ProjectShot.relay_at` 可指定「结尾前多少秒」抽接力帧，默认 `-0.08`。
 
 **它和 `h3 plan` 的根本区别在参考图的来源**：
 

@@ -279,6 +279,12 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     pp.set_defaults(func=commands["cmd_project_assets"])
 
     pp = project_sub.add_parser(
+        "lint", parents=[common],
+        help="提交前静态检查：否定词/角色 look/参考图/占位符/relay_at")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.set_defaults(func=commands["cmd_project_lint"])
+
+    pp = project_sub.add_parser(
         "run", parents=[common],
         help="跑一个项目（逐镜末帧接力 → 拼接 → 响度归一化）")
     pp.add_argument("name", help="项目名（如 dragon-inn）")
