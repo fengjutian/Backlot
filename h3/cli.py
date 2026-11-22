@@ -30,6 +30,7 @@ from . import clip as clip_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, history as history_mod, plan, prompts as prompts_mod, runner
+from . import lock as lock_mod
 from . import project as project_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
@@ -808,6 +809,13 @@ def cmd_project_run(args: argparse.Namespace) -> int:
                 and row.label.upper() not in skip_set
             ]
             forecast = history_mod.Forecast(rows=keep)
+        if args.draft:
+            # 草稿只跑视频；首镜/接力断链补首帧图的部分不摊进逐镜预估，
+            # 但用一行说明提醒，免得把「草稿」当成「零首帧成本」。
+            forecast = history_mod.Forecast(
+                rows=[row for row in forecast.rows if row.stage != "首帧图"]
+            )
+            _echo("草稿模式：只按视频段估算；首镜或接力断链时仍会补首帧图。")
         _print_eta(forecast)
         _echo("")
 
@@ -825,6 +833,8 @@ def cmd_project_run(args: argparse.Namespace) -> int:
             only=only or None,
             skip=skip or None,
             force=args.force,
+            draft=args.draft,
+            qa_retry=args.qa_retry,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -988,9 +998,18 @@ def cmd_web(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
     settings.ensure_dirs()
     token = args.token if args.token is not None else os.environ.get("H3_WEB_TOKEN", "")
+    local_hosts = {"127.0.0.1", "localhost", "::1", ""}
+    if args.host not in local_hosts and not token and not args.allow_insecure:
+        _echo("拒绝启动：绑定非本机地址时必须设访问 token，否则等于把显卡和")
+        _echo("work/ 目录无鉴权暴露到网络上。两种做法：")
+        _echo(f"    python -m h3 web --host {args.host} --token <随机串>")
+        _echo(f"    python -m h3 web --host {args.host} --allow-insecure   # 确实不要鉴权")
+        return 1
     app = create_app(settings, token=token)
 
     _echo(f"输入页   http://{args.host}:{args.port}")
+    if token:
+        _echo("访问 token 已启用，第一次用 /?token=… 打开（或 H3_WEB_TOKEN）")
     _echo(f"ComfyUI  {settings.server}")
     _echo(f"产物目录 {settings.work_dir}")
     _echo("Ctrl+C 停止")
@@ -1194,6 +1213,23 @@ def main(argv: list[str] | None = None) -> int:
     _force_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    # 同一份 work/ 同时只允许一个 GPU 任务：CLI 和网页端是两个进程，
+    # 光靠 ComfyUI 队列挡不住（而且 clear_queue 会误杀对方的 prompt）。
+    command = getattr(args, "command", "")
+    needs_lock = command in {"gen", "clip", "story", "assemble", "all"} or (
+        command == "project"
+        and getattr(args, "project_command", "") in {"run", "assets"}
+    )
+    if needs_lock and not getattr(args, "dry_run", False):
+        settings = _settings_from_args(args)
+        try:
+            with lock_mod.task_lock(settings, purpose=f"h3 {command}"):
+                return int(args.func(args) or 0)
+        except lock_mod.LockBusy as exc:
+            _echo(f"失败: {exc}")
+            return 1
+
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:

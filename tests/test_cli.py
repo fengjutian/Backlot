@@ -404,3 +404,15 @@ def test_output_chinese_is_not_mangled():
         f"中文输出在所有候选编码里都解不出来：{candidates}；"
         f"原始字节前 120 个：{raw[:120]!r}"
     )
+
+def test_web_refuses_public_bind_without_token(capsys, tmp_path, monkeypatch):
+    """绑非本机地址却没 token：拒绝启动，不能悄悄把显卡暴露出去。"""
+    monkeypatch.delenv("H3_WEB_TOKEN", raising=False)
+    rc = cli.main([
+        "--work-dir", str(tmp_path),
+        "web", "--host", "0.0.0.0", "--port", "8099",
+    ])
+    assert rc == 1
+    text = capsys.readouterr().out
+    assert "拒绝启动" in text
+    assert "--allow-insecure" in text

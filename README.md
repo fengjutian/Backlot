@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 666 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 684 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -100,6 +100,7 @@ minimax-h3/
 │   ├── project.py                  项目数据模型（Project / ProjectShot）+ 加载器
 │   ├── project_runner.py           项目运行器：末帧接力 / 声音分层 / 拼接
 │   ├── session.py                  会话守卫：清队列 / 卸显存 / 等就绪 / 重启 / 重试
+│   ├── lock.py                     跨进程任务锁（CLI/Web 同时只跑一个 GPU 任务）
 │   ├── projects/                   项目实例（每个项目一个 .py，如 dragon_inn.py）
 │   ├── doctor.py                   环境体检
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
@@ -119,7 +120,7 @@ minimax-h3/
 │   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          666 项 pytest 回归测试
+└── tests/                          684 项 pytest 回归测试
 ```
 
 ---
@@ -208,6 +209,8 @@ python -m h3 project list                      # 有哪些项目
 python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
 python -m h3 project assets cyberpunk-duel     # 生成项目自带的定妆照
 python -m h3 -v project run dragon-inn         # 跑
+python -m h3 -v project run dragon-inn --draft # 草稿：跳过首帧图，约半小时看节奏
+python -m h3 -v project run dragon-inn --only S08 --force --qa-retry 2  # 静帧自动重拍
 python -m h3 -v project run dragon-inn --qa    # 跑完顺带做量化验收（静帧/色调漂移）
 python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 ```
@@ -215,6 +218,11 @@ python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 > **分段跑不拼成片**：`--from/--limit` 只补片段，只有覆盖全片的那次运行才写
 > `work/clip/<项目名>.mp4`。`--qa` 需要 numpy + Pillow（只这个开关要），
 > 不达标时退出码为 1，对照图落在 `work/qa/`。
+>
+> **两遍法**：`--draft` 让接力镜头跳过首帧图（首帧图占单镜约 3/4 耗时），
+> 产物带 `-draft` 后缀、不覆盖正式成片；挑出要精修的镜头后用
+> `--only` + `--force` 重跑。`--qa-retry N` 会在每镜生成后量帧间差异，
+> 低于 2.0 判静帧并自动换 seed 重拍，最多 N 次。
 
 **它和 `h3 plan` 的根本区别在参考图的来源**：
 
@@ -362,6 +370,14 @@ python -m h3 web --port 8080
 后端调的仍然是 `h3.clip.run_clip` 和 `h3.storyboard.run_story`，
 所以**网页版和命令行出来的片子完全一致**。
 
+### 项目运行台：`/projects`
+
+同一个服务还挂了一个项目模式页面：<http://127.0.0.1:8080/projects>。
+它列出 `h3/projects/*.py`，摊开每镜时长/是否接力/预计耗时，可以直接跑
+`--from/--limit/--only/--skip`、草稿模式、`--qa-retry`、取消任务；
+支持 `?project=dragon-inn` 直接深链到某个项目。后端仍是
+`h3.project_runner.run_project`，与命令行同一条执行路径。
+
 生成队列是**单 worker**——8GB 显存下并行采样会 OOM，点十次就是排十条队。
 本机实测：首帧图 30 秒（冷启动 80 秒）+ 出视频 172 秒，
 单场景端到端约 3 分半（冷启动约 5 分半），4 场景故事端到端 817.8 秒。
@@ -384,7 +400,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 666 项测试
+python -m pytest tests -q      # 684 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

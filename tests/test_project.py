@@ -603,8 +603,10 @@ def run_env(monkeypatch, tmp_path):
     concat_calls: list[tuple[list[Path], Path]] = []
     logs: list[str] = []
     fail_ids: set[str] = set()
+    clip_calls: list[dict] = []
 
     def fake_run_clip(client, s, *, core, name, frames, **kwargs):
+        clip_calls.append({"name": name, "core": core, "frames": frames, **kwargs})
         if any(name.endswith(f"-{sid}") for sid in fail_ids):
             return SimpleNamespace(ok=False, detail="boom", image=None, video=None)
         video = s.clips_dir / f"{name}.mp4"
@@ -637,6 +639,7 @@ def run_env(monkeypatch, tmp_path):
         "concat_calls": concat_calls,
         "logs": logs,
         "fail_ids": fail_ids,
+        "clip_calls": clip_calls,
     }
 
 
@@ -749,6 +752,99 @@ def test_qa_dependency_error_does_not_block_the_film(run_env, monkeypatch):
     assert result.video is not None
     assert result.qa is None
     assert "numpy" in result.qa_error
+    assert any("QA 跳过" in line for line in env["logs"])
+
+
+# --------------------------------------------------------------------------
+# 草稿模式 / 镜头级 QA 重拍
+# --------------------------------------------------------------------------
+
+
+def _relay_project():
+    """两镜接力项目：S02 的参考图是 S01 的末帧。"""
+    return project.Project(
+        name="fake", title="Fake",
+        shots=(
+            project.ProjectShot(id="S01", title="起", core="a scene", frames=39),
+            project.ProjectShot(id="S02", title="接", core="another scene", frames=39,
+                                refs=("prev",)),
+        ),
+    )
+
+
+def test_draft_skips_first_frame_for_relay_shots(run_env, monkeypatch):
+    """草稿模式：接力镜头只跑视频，首帧直接用上一镜末帧。"""
+    env = run_env
+    settings = env["settings"]
+    settings.ensure_dirs()
+
+    def fake_pull(ffmpeg, relay, prefix, shot, video, log):
+        relay.mkdir(parents=True, exist_ok=True)
+        (relay / f"{prefix}-{shot.id}-last.png").write_bytes(b"png")
+
+    monkeypatch.setattr(project_runner, "_pull_relay", fake_pull)
+    result = project_runner.run_project(
+        None, settings, _relay_project(), draft=True, log=env["logs"].append,
+    )
+
+    calls = env["clip_calls"]
+    assert calls[0]["skip_image"] is False          # 首镜没有上一帧可接
+    assert calls[1]["skip_image"] is True           # 接力镜跳过首帧图
+    assert all("-draft" in call["name"] for call in calls)
+
+    prefix = calls[0]["name"].rsplit("-S01", 1)[0]
+    assert prefix.endswith("-draft")
+    assert (settings.clips_dir / f"{prefix}-S02.png").is_file()
+
+    assert len(env["concat_calls"]) == 1
+    _videos, dest = env["concat_calls"][0]
+    assert dest.name == f"{prefix}.mp4"
+    assert result.video == dest
+
+
+def test_qa_retry_rerolls_static_shot(run_env, monkeypatch):
+    """帧间差异 < 2.0 时自动换 seed 重拍一次，并记下重拍次数。"""
+    from h3 import qa
+
+    env = run_env
+    motions = iter([1.0, 5.0])
+
+    def fake_measure(ffmpeg, video, work, keep=None, *, label=None):
+        return qa.ShotMetrics("S01", 39, next(motions), 6.0, 100.0, (120.0, 120.0, 120.0))
+
+    monkeypatch.setattr(qa, "measure_video", fake_measure)
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        only=["S01"], qa_retry=1, log=env["logs"].append,
+    )
+
+    calls = [call for call in env["clip_calls"] if call["name"].endswith("-S01")]
+    assert len(calls) == 2
+    assert calls[1]["seed"] == calls[0]["seed"] + 101
+    assert "continuous movement" in calls[1]["motion"]
+    shot = result.shots[0]
+    assert shot.ok
+    assert shot.qa_attempts == 1
+    assert shot.qa_motion == 5.0
+
+
+def test_qa_retry_skips_cleanly_without_deps(run_env, monkeypatch):
+    """缺 numpy/Pillow 时只提示一次，不重拍、也不阻塞出片。"""
+    from h3 import qa
+
+    env = run_env
+
+    def boom(*args, **kwargs):
+        raise qa.QaDependencyError("量化验收需要 numpy；安装：pip install numpy")
+
+    monkeypatch.setattr(qa, "measure_video", boom)
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        only=["S01"], qa_retry=2, log=env["logs"].append,
+    )
+
+    assert len(env["clip_calls"]) == 1
+    assert result.shots[0].ok
     assert any("QA 跳过" in line for line in env["logs"])
 
 
@@ -927,3 +1023,28 @@ def test_project_style_suffix_isolates_artifacts(run_env, monkeypatch):
     )
 
     assert calls == ["fake@noir-1940s-S01"]
+
+
+def test_cancel_before_first_shot_skips_everything(run_env):
+    """网页端「取消」：在镜头边界停下，不提交、不拼片。"""
+    env = run_env
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        should_stop=lambda: True, log=env["logs"].append,
+    )
+    assert result.cancelled
+    assert result.shots == []
+    assert env["concat_calls"] == []
+    assert env["clip_calls"] == []
+
+
+def test_on_shot_callback_fires_per_shot(run_env):
+    env = run_env
+    seen = []
+    result = project_runner.run_project(
+        None, env["settings"], _three_shot_project(),
+        only=["S01"], on_shot=seen.append, log=env["logs"].append,
+    )
+    assert [s.id for s in seen] == ["S01"]
+    assert seen[0].ok
+    assert result.shots[0].id == "S01"

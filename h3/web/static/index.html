@@ -46,6 +46,8 @@ header .inner{max-width:1180px;margin:0 auto;padding:0 28px;
 @media(max-width:900px){header .inner{padding:0 18px}}
 .brand{flex:1;min-width:260px}
 .brand .sub{color:var(--muted);font-size:13px;margin-top:3px}
+.brand .project-link{display:inline-block;margin-top:7px;font-family:var(--mono);font-size:11.5px;color:var(--primary);text-decoration:none;border-bottom:1px dashed rgba(47,111,94,.35)}
+.brand .project-link:hover{border-bottom-style:solid}
 .status{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
 .pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11.5px;
   padding:4px 11px;border-radius:20px;border:1px solid var(--line);background:var(--bg);color:var(--muted)}
@@ -188,6 +190,7 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:16px;color:v
     <div class="brand">
       <h1>空山剑影</h1>
       <div class="sub">MiniMax H3 + H3-Image 本地短片生成 · 一段描述出一条带音效的武侠片段</div>
+      <a class="project-link" href="/projects">项目运行台 →</a>
     </div>
     <div class="status">
       <span class="pill" id="pill-comfy"><span class="dot"></span><span id="comfy-text">检查中…</span></span>

@@ -39,7 +39,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import clip as clip_mod
+from .. import history as history_mod
+from .. import lock as lock_mod
 from .. import project as project_mod
+from .. import project_runner as project_runner_mod
 from .. import prompts as prompts_mod
 from .. import session
 from .. import storyboard as storyboard_mod
@@ -170,6 +173,20 @@ class SplitRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=8000)
     limit: int = Field(0, ge=0, le=MAX_SCENES)
     style: str = Field("", max_length=300)
+
+
+class ProjectRunRequest(BaseModel):
+    """跑一个项目（h3/projects/<name>.py）。"""
+
+    start: int = Field(1, ge=1, description="从第几镜开始（1 起）")
+    limit: int = Field(0, ge=0, description="最多几镜，0=全部")
+    only: str = Field("", max_length=200, description="只跑这些镜 id，逗号分隔")
+    skip: str = Field("", max_length=200, description="跳过这些镜 id，逗号分隔")
+    force: bool = Field(False, description="已有产物也重跑")
+    draft: bool = Field(False, description="草稿模式：接力镜跳过首帧图")
+    qa: bool = Field(False, description="成片后跑量化验收")
+    qa_retry: int = Field(0, ge=0, le=5, description="静帧自动重拍次数")
+    retries: int = Field(3, ge=1, le=10, description="单镜最多尝试几次")
 
 
 class PromptRequest(BaseModel):
@@ -358,6 +375,38 @@ class JobManager:
         self._pool.submit(self._run_story, job, req)
         return job
 
+    def submit_project(self, name: str, req: ProjectRunRequest) -> Job:
+        """提交一个项目（逐镜末帧接力）。"""
+        try:
+            proj = project_mod.load_project(name)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(404, f"项目不存在：{exc}") from exc
+
+        job_id = uuid.uuid4().hex[:12]
+        job = Job(
+            id=job_id, name=proj.name, prompt=proj.title, kind="project",
+            style=proj.style or "",
+        )
+        job.scenes = [
+            {
+                "index": index,
+                "id": shot.id,
+                "title": shot.title,
+                "frames": shot.frames,
+                "duration": shot.duration,
+                "relays": shot.relays,
+                "status": "pending",
+                "message": "",
+            }
+            for index, shot in enumerate(proj.shots, start=1)
+        ]
+        with self._lock:
+            self._jobs[job_id] = job
+            self._order.append(job_id)
+            self._prune_locked()
+        self._pool.submit(self._run_project, job, proj, req)
+        return job
+
     def _resolve_style(self, raw: str) -> StylePack | None:
         """把请求里的风格解析成风格包（空串 = 内置武侠）。"""
         return _style_pack(raw)
@@ -435,26 +484,27 @@ class JobManager:
                 if not ref.is_file():
                     raise FileNotFoundError(f"参考图不存在: {ref}")
 
-            result = clip_mod.run_clip(
-                client,
-                self.settings,
-                core=req.prompt.strip(),
-                name=job.name,
-                refs=refs,
-                frames=req.frames,
-                seed=req.seed,
-                motion=req.motion,
-                video_prompt=req.video_prompt or None,
-                soundscape=req.sound or None,
-                style=job.style_pack,
-                width=job.width,
-                height=job.height,
-                skip_image=req.skip_image,
-                normalize_lufs=req.normalize_lufs,
-                guard=True,
-                should_stop=lambda: job.cancel_requested or self._closed,
-                log=log,
-            )
+            with lock_mod.task_lock(self.settings, purpose="web clip"):
+                result = clip_mod.run_clip(
+                    client,
+                    self.settings,
+                    core=req.prompt.strip(),
+                    name=job.name,
+                    refs=refs,
+                    frames=req.frames,
+                    seed=req.seed,
+                    motion=req.motion,
+                    video_prompt=req.video_prompt or None,
+                    soundscape=req.sound or None,
+                    style=job.style_pack,
+                    width=job.width,
+                    height=job.height,
+                    skip_image=req.skip_image,
+                    normalize_lufs=req.normalize_lufs,
+                    guard=True,
+                    should_stop=lambda: job.cancel_requested or self._closed,
+                    log=log,
+                )
 
             # 用户在这一单跑到一半时点了取消：已经落盘的图/视频保留，
             # 但状态必须停在 cancelled，不能被后面的 done/error 覆盖。
@@ -529,23 +579,24 @@ class JobManager:
                 if not ref.is_file():
                     raise FileNotFoundError(f"参考图不存在: {ref}")
 
-            result = storyboard_mod.run_story(
-                client,
-                self.settings,
-                core=req.prompt.strip(),
-                name=job.name,
-                refs=refs,
-                frames=req.frames,
-                seed=req.seed,
-                limit=storyboard_mod.effective_limit(req.limit),
-                width=job.width,
-                height=job.height,
-                style=job.style_pack,
-                normalize_lufs=req.normalize_lufs,
-                should_stop=lambda: job.cancel_requested or self._closed,
-                log=log,
-                on_scene=on_scene,
-            )
+            with lock_mod.task_lock(self.settings, purpose="web story"):
+                result = storyboard_mod.run_story(
+                    client,
+                    self.settings,
+                    core=req.prompt.strip(),
+                    name=job.name,
+                    refs=refs,
+                    frames=req.frames,
+                    seed=req.seed,
+                    limit=storyboard_mod.effective_limit(req.limit),
+                    width=job.width,
+                    height=job.height,
+                    style=job.style_pack,
+                    normalize_lufs=req.normalize_lufs,
+                    should_stop=lambda: job.cancel_requested or self._closed,
+                    log=log,
+                    on_scene=on_scene,
+                )
 
             if job.cancel_requested or self._closed:
                 # 已出的镜头保留，未跑的放弃，成片不拼。
@@ -570,6 +621,83 @@ class JobManager:
             else:
                 job.status = "error"
                 job.error = result.detail or "生成失败"
+        except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
+            if job.cancel_requested or self._closed:
+                job.status = "cancelled"
+                job.error = "已取消"
+            else:
+                job.status = "error"
+                job.error = f"{type(exc).__name__}: {exc}"[:500]
+        finally:
+            job.seconds = time.time() - started
+
+    def _run_project(self, job: Job, proj, req: ProjectRunRequest) -> None:
+        """项目任务：逐镜接力 → 拼接 → 可选 QA。"""
+        job.status = "running"
+        started = time.time()
+        log = self._log_to(job)
+
+        def on_shot(result) -> None:
+            for row in job.scenes:
+                if row.get("id") != result.id:
+                    continue
+                row["status"] = "done" if result.ok else "error"
+                row["message"] = result.message
+                row["qa_motion"] = result.qa_motion
+                row["qa_attempts"] = result.qa_attempts
+
+        if job.cancel_requested or self._closed:
+            job.status = "cancelled"
+            job.error = "已取消（未开始）"
+            job.seconds = 0.0
+            return
+
+        try:
+            client = ComfyClient(self.settings.server)
+            if not client.ping():
+                raise self._offline_error()
+
+            only = [x.strip() for x in req.only.split(",") if x.strip()]
+            skip = [x.strip() for x in req.skip.split(",") if x.strip()]
+            with lock_mod.task_lock(self.settings, purpose=f"web project {proj.name}"):
+                result = project_runner_mod.run_project(
+                    client,
+                    self.settings,
+                    proj,
+                    start=req.start,
+                    limit=req.limit,
+                    only=only or None,
+                    skip=skip or None,
+                    force=req.force,
+                    draft=req.draft,
+                    qa=req.qa,
+                    qa_retry=req.qa_retry,
+                    retries=req.retries,
+                    should_stop=lambda: job.cancel_requested or self._closed,
+                    on_shot=on_shot,
+                    log=log,
+                )
+
+            if job.cancel_requested or self._closed or result.cancelled:
+                job.status = "cancelled"
+                job.error = "已取消"
+                return
+
+            if result.video is not None and result.video.is_file():
+                job.video = result.video.name
+            if result.qa is not None and not result.qa.ok:
+                for problem in result.qa.problems:
+                    log(f"QA: {problem}")
+
+            if result.ok:
+                job.status = "done"
+                log(f"完成：{len(result.shots)} 镜，用时 {result.seconds:.1f}s")
+            else:
+                job.status = "error"
+                details = "；".join(
+                    f"{shot.id}: {shot.message}" for shot in result.failed
+                )
+                job.error = details[:500] or "生成失败"
         except Exception as exc:  # noqa: BLE001 - 后台线程里不能往上抛
             if job.cancel_requested or self._closed:
                 job.status = "cancelled"
@@ -795,6 +923,77 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
             "path": str(target.relative_to(settings.work_dir)),
             "bytes": len(data),
         }
+
+    # -- 项目模式 ------------------------------------------------------
+
+    @app.get("/api/projects")
+    def list_projects_api() -> dict[str, Any]:
+        """可跑的项目列表（h3/projects/*.py）。"""
+        items = []
+        for name in project_mod.list_projects():
+            try:
+                proj = project_mod.load_project(name)
+            except (FileNotFoundError, ValueError):
+                continue
+            items.append({
+                "name": proj.name,
+                "title": proj.title,
+                "shots": len(proj.shots),
+                "duration": round(proj.duration, 2),
+                "style": proj.style or "@default",
+            })
+        return {"projects": items}
+
+    @app.get("/api/projects/{name}")
+    def project_detail(name: str) -> dict[str, Any]:
+        try:
+            proj = project_mod.load_project(name)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(404, f"项目不存在：{exc}") from exc
+        forecast = history_mod.forecast_project(settings, proj)
+        return {
+            "name": proj.name,
+            "title": proj.title,
+            "style": proj.style or "@default",
+            "seconds": round(proj.duration, 2),
+            "frames": proj.total_frames,
+            "eta_seconds": round(forecast.total_seconds, 1),
+            "shots": [
+                {
+                    "index": index,
+                    "id": shot.id,
+                    "title": shot.title,
+                    "frames": shot.frames,
+                    "duration": shot.duration,
+                    "relays": shot.relays,
+                    "note": shot.note,
+                }
+                for index, shot in enumerate(proj.shots, start=1)
+            ],
+        }
+
+    @app.post("/api/projects/{name}/run", status_code=202)
+    def run_project_api(name: str, req: ProjectRunRequest) -> dict[str, Any]:
+        """提交一个项目任务（单 worker 排队）。"""
+        return manager.submit_project(name, req).snapshot()
+
+    @app.get("/api/project-jobs/{job_id}")
+    def get_project_job(job_id: str) -> dict[str, Any]:
+        job = manager.get(job_id)
+        if job is None:
+            raise HTTPException(404, "任务不存在")
+        return job.snapshot()
+
+    @app.post("/api/project-jobs/{job_id}/cancel")
+    def cancel_project_job(job_id: str) -> dict[str, Any]:
+        return manager.cancel(job_id).snapshot()
+
+    @app.get("/projects", include_in_schema=False)
+    def projects_page() -> FileResponse:
+        page = STATIC_DIR / "project.html"
+        if not page.is_file():
+            raise HTTPException(500, f"页面文件缺失: {page}")
+        return FileResponse(page)
 
     # -- 提交生成 ------------------------------------------------------
 

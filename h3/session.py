@@ -167,6 +167,40 @@ def _pid_on_port(port: int) -> int | None:
         return None
 
 
+def _pid_is_comfy(pid: int) -> bool | None:
+    """这个 pid 看起来像 ComfyUI 吗？
+
+    ``True`` / ``False`` 是明确判断，``None`` 是查不到（宁可继续旧逻辑，
+    也不因为一次 WMI 查询失败就把重启卡死）。
+    """
+    if os.name != "nt":
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes().lower()
+        except OSError:
+            return None
+        return b"main.py" in raw and (
+            b"comfy" in raw or b"--preview-method" in raw
+            or b"--use-split-cross-attention" in raw
+        )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
+            capture_output=True, text=True, errors="replace", timeout=15,
+        ).stdout.strip()
+    except Exception:  # noqa: BLE001
+        return None
+    if not out:
+        return None
+    low = out.lower()
+    if "main.py" not in low:
+        return False
+    return (
+        "comfy" in low or "--preview-method" in low
+        or "--use-split-cross-attention" in low
+    )
+
+
 def comfy_restart(
     settings: Settings,
     *,
@@ -200,6 +234,12 @@ def comfy_restart(
 
     pid = _pid_on_port(port)
     if pid:
+        comfy = _pid_is_comfy(pid)
+        if comfy is False:
+            log(f"    端口 {port} 被 pid {pid} 占用，但命令行不像 ComfyUI，拒绝杀进程")
+            return False
+        if comfy is None:
+            log(f"    无法确认 pid {pid} 是否 ComfyUI，按原逻辑继续重启")
         log(f"    杀掉 ComfyUI（pid {pid}）")
         subprocess.run(["taskkill", "/F", "/PID", str(pid)],
                        capture_output=True, text=True, errors="replace")

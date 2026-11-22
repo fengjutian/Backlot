@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -211,3 +212,34 @@ def test_comfy_restart_without_process_starts_one(tmp_path: Path, monkeypatch):
     assert started
     assert "python" in Path(started[0][0]).name.lower()
     assert "--disable-smart-memory" in started[0]
+
+
+def test_comfy_restart_refuses_to_kill_an_unrelated_process(tmp_path: Path, monkeypatch):
+    """8188 被别的程序占用时，宁可失败也不能 taskkill 它。"""
+    monkeypatch.setattr(session, "_pid_on_port", lambda _port: 424242)
+    monkeypatch.setattr(session, "_pid_is_comfy", lambda _pid: False)
+    killed: list[object] = []
+    monkeypatch.setattr(session.subprocess, "run",
+                        lambda *args, **kwargs: killed.append(args) or None)
+
+    settings = Settings(comfy_root=tmp_path)
+    assert session.comfy_restart(settings) is False
+    assert killed == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows WMI 查询分支")
+def test_pid_is_comfy_matches_main_py_launch(monkeypatch):
+    class Proc:
+        stdout = r"C:\ComfyUI\venv\Scripts\python.exe main.py --preview-method none"
+
+    monkeypatch.setattr(session.subprocess, "run", lambda *a, **k: Proc())
+    assert session._pid_is_comfy(1234) is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows WMI 查询分支")
+def test_pid_is_comfy_rejects_other_processes(monkeypatch):
+    class Proc:
+        stdout = r"C:\Windows\notepad.exe C:\Users\me\notes.txt"
+
+    monkeypatch.setattr(session.subprocess, "run", lambda *a, **k: Proc())
+    assert session._pid_is_comfy(1234) is False

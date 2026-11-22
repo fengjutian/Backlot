@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目运行台 · MiniMax H3</title>
+<style>
+:root{
+  --bg:#f7f5f0; --card:#fff; --line:#e9e3d6; --ink:#14171e; --body:#3a4256;
+  --muted:#7c7a72; --primary:#2f6f5e; --primary-soft:rgba(47,111,94,.08);
+  --warn:#a8681f; --danger:#a83a32; --mono:'Cascadia Code',Consolas,'Courier New',monospace;
+  --sans:'Microsoft YaHei','PingFang SC','Noto Sans SC',system-ui,sans-serif;
+  --serif:'Songti SC','SimSun',Georgia,serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--body);font-family:var(--sans);font-size:14px;line-height:1.6}
+a{color:var(--primary)}
+header{background:linear-gradient(180deg,#fff 0%,#fbf9f4 100%);border-bottom:1px solid var(--line)}
+header .inner{max-width:1240px;margin:0 auto;padding:22px 28px;display:flex;align-items:center;gap:16px}
+h1{font-family:var(--serif);font-weight:400;color:var(--ink);font-size:32px;margin:0;letter-spacing:.02em}
+.sub{color:var(--muted);font-size:13px;margin-top:2px}
+.status{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11.5px;
+  color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.dot{width:7px;height:7px;border-radius:50%;background:#c9c3b5}
+.dot.on{background:#3f9d77}.dot.off{background:#c05a4e}
+.wrap{max-width:1240px;margin:24px auto 60px;padding:0 28px;display:grid;
+  grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.card h3{margin:0 0 12px;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px}
+.muted{color:var(--muted);font-size:12.5px}
+.project-list{display:flex;flex-direction:column;gap:8px}
+.project{text-align:left;border:1px solid var(--line);background:#fdfcf9;border-radius:10px;
+  padding:10px 12px;cursor:pointer;font-family:var(--sans);font-size:13px;color:var(--body)}
+.project:hover{border-color:#cfc7b5}
+.project.active{border-color:var(--primary);background:var(--primary-soft)}
+.project b{display:block;color:var(--ink);font-size:13.5px;font-weight:600}
+.project span{font-family:var(--mono);font-size:11px;color:var(--muted)}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+  background:#fdfcf9;font-family:var(--sans);font-size:13px;color:var(--ink)}
+.row{display:flex;gap:10px}.row>div{flex:1}
+.checks{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}
+.checks label{display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;color:var(--body)}
+.checks input{width:auto}
+.actions{display:flex;gap:8px;margin-top:16px}
+button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 14px;
+  font-family:var(--sans);font-size:13px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+button.danger{color:var(--danger);border-color:#e3c5c1}
+button:disabled{opacity:.5;cursor:not-allowed}
+.meta{display:flex;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-bottom:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #f1ece1;font-size:12.5px;vertical-align:top}
+th{font-family:var(--mono);font-size:10.5px;color:var(--muted);font-weight:500;text-transform:uppercase}
+td.id{font-family:var(--mono);font-size:11.5px;color:var(--primary)}
+.tag{display:inline-block;font-family:var(--mono);font-size:10px;padding:1px 6px;border-radius:999px;
+  border:1px solid var(--line);color:var(--muted)}
+.tag.done{color:#2f6f5e;border-color:#bcd8cc;background:#f2f9f5}
+.tag.error{color:var(--danger);border-color:#e3c5c1;background:#fdf4f2}
+.tag.running{color:var(--warn);border-color:#e7d3b4;background:#fdf8ee}
+.log{background:#14171e;color:#d9dde5;border-radius:10px;padding:12px 14px;font-family:var(--mono);
+  font-size:11.5px;line-height:1.75;max-height:260px;overflow:auto;white-space:pre-wrap}
+video{width:100%;border-radius:10px;background:#000;margin-top:12px}
+.empty{color:var(--muted);font-size:13px;padding:24px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+.bar{height:5px;background:#efe9dc;border-radius:999px;overflow:hidden;margin:10px 0}
+.bar i{display:block;height:100%;background:var(--primary);width:0;transition:width .3s}
+@media(max-width:980px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="inner">
+    <div>
+      <h1>项目运行台</h1>
+      <div class="sub">逐镜末帧接力 · 草稿 / 定稿 / 静帧自动重拍 · <a href="/">← 回到单场景输入页</a></div>
+    </div>
+    <div class="status">
+      <span class="pill"><span class="dot" id="comfy-dot"></span><span id="comfy-text">检查中…</span></span>
+      <span class="pill" id="vram-text">显存 —</span>
+      <span class="pill" id="queue-text">队列 0</span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h3>选择项目</h3>
+      <div class="project-list" id="projects"><div class="empty">加载中…</div></div>
+    </div>
+
+    <div class="card">
+      <h3>运行参数</h3>
+      <div class="row">
+        <div><label for="start">从第几镜开始</label><input id="start" type="number" min="1" value="1"></div>
+        <div><label for="limit">最多几镜（0=全部）</label><input id="limit" type="number" min="0" value="0"></div>
+      </div>
+      <label for="only">只跑这些镜（逗号分隔，留空=全部）</label>
+      <input id="only" placeholder="例如 S03,S08">
+      <label for="skip">跳过这些镜（逗号分隔）</label>
+      <input id="skip" placeholder="例如 S05">
+      <div class="row">
+        <div><label for="qa-retry">静帧自动重拍次数</label><input id="qa-retry" type="number" min="0" max="5" value="0"></div>
+        <div><label for="retries">单镜最多尝试</label><input id="retries" type="number" min="1" max="10" value="3"></div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="draft"> 草稿模式（跳过首帧图，通常 30–40 分钟）</label>
+        <label><input type="checkbox" id="force"> 强制重跑</label>
+        <label><input type="checkbox" id="qa"> 成片后 QA</label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="btn-run" disabled>开始运行</button>
+        <button class="danger" id="btn-cancel" disabled>取消</button>
+      </div>
+      <div class="muted" style="margin-top:10px">草稿产物带 <code>-draft</code> 后缀，不会覆盖正式成片；定稿用「只跑这些镜 + 强制重跑」。</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h3 id="detail-title">项目详情</h3>
+      <div class="meta" id="detail-meta"></div>
+      <div id="shots"><div class="empty">先选一个项目。</div></div>
+    </div>
+
+    <div class="card">
+      <h3>运行状态 <span class="tag" id="job-status">未开始</span></h3>
+      <div class="bar"><i id="progress"></i></div>
+      <div class="log" id="log">等待任务…</div>
+      <div id="output"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null;
+let jobTimer = null;
+
+function fmt(sec) {
+  sec = Math.max(0, Number(sec) || 0);
+  if (sec < 90) return Math.round(sec) + " 秒";
+  if (sec < 3600) return (sec / 60).toFixed(1) + " 分钟";
+  return Math.floor(sec / 3600) + " 小时 " + Math.round((sec % 3600) / 60) + " 分";
+}
+
+async function jget(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+async function jpost(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"},
+                              body: JSON.stringify(body || {})});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+
+async function health() {
+  try {
+    const h = await jget("/api/health");
+    $("comfy-dot").className = "dot " + (h.comfy ? "on" : "off");
+    $("comfy-text").textContent = h.comfy ? "ComfyUI 在线" : "ComfyUI 离线";
+    $("vram-text").textContent = h.vram_total
+      ? "显存 " + (h.vram_used / 1024 ** 3).toFixed(1) + " / " + (h.vram_total / 1024 ** 3).toFixed(1) + " GB"
+      : "显存 —";
+    $("queue-text").textContent = "队列 " + h.queue;
+  } catch (e) {
+    $("comfy-dot").className = "dot off";
+    $("comfy-text").textContent = "服务不可达";
+  }
+}
+
+async function loadProjects() {
+  try {
+    const data = await jget("/api/projects");
+    const box = $("projects");
+    box.innerHTML = "";
+    if (!data.projects.length) { box.innerHTML = '<div class="empty">没有项目</div>'; return; }
+    for (const p of data.projects) {
+      const b = document.createElement("button");
+      b.className = "project";
+      b.innerHTML = `<b>${p.title}</b><span>${p.name} · ${p.shots} 镜 · ${p.duration.toFixed(2)}s · ${p.style}</span>`;
+      b.onclick = () => selectProject(p.name, b);
+      b.dataset.name = p.name;
+      box.appendChild(b);
+    }
+    const wanted = new URLSearchParams(location.search).get("project");
+    if (wanted) {
+      const target = box.querySelector(`[data-name="${wanted}"]`);
+      if (target) target.click();
+    }
+  } catch (e) {
+    $("projects").innerHTML = `<div class="empty">加载失败：${e.message}</div>`;
+  }
+}
+
+async function selectProject(name, btn) {
+  document.querySelectorAll(".project").forEach((el) => el.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  try {
+    current = await jget("/api/projects/" + encodeURIComponent(name));
+  } catch (e) {
+    $("detail-title").textContent = "项目详情";
+    $("shots").innerHTML = `<div class="empty">${e.message}</div>`;
+    return;
+  }
+  $("detail-title").textContent = current.title;
+  $("detail-meta").innerHTML =
+    `<span>${current.name}</span><span>${current.shots.length} 镜</span>` +
+    `<span>${current.seconds.toFixed(2)}s / ${current.frames} 帧</span>` +
+    `<span>风格 ${current.style}</span><span>预计 ${fmt(current.eta_seconds)}</span>`;
+  renderShots(current.shots, null);
+  $("btn-run").disabled = false;
+  $("job-status").textContent = "未开始";
+  $("job-status").className = "tag";
+  $("progress").style.width = "0";
+  $("log").textContent = "等待任务…";
+  $("output").innerHTML = "";
+}
+
+function renderShots(shots, job) {
+  const byId = {};
+  if (job && job.scenes) for (const row of job.scenes) byId[row.id] = row;
+  const rows = shots.map((s) => {
+    const st = byId[s.id] || {};
+    const status = st.status || "pending";
+    const cls = status === "done" ? "done" : status === "error" ? "error" : status === "running" ? "running" : "";
+    const qa = st.qa_attempts ? ` · QA 重拍 ${st.qa_attempts} 次` : "";
+    return `<tr>
+      <td class="id">${s.id}</td>
+      <td>${s.title}</td>
+      <td>${s.frames} 帧 / ${s.duration.toFixed(2)}s</td>
+      <td><span class="tag ${cls}">${status}</span></td>
+      <td class="muted">${(st.message || "") + qa}</td>
+    </tr>`;
+  }).join("");
+  $("shots").innerHTML = `<table><thead><tr><th>镜号</th><th>标题</th><th>时长</th><th>状态</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function readOptions() {
+  return {
+    start: Number($("start").value) || 1,
+    limit: Number($("limit").value) || 0,
+    only: $("only").value.trim(),
+    skip: $("skip").value.trim(),
+    force: $("force").checked,
+    draft: $("draft").checked,
+    qa: $("qa").checked,
+    qa_retry: Number($("qa-retry").value) || 0,
+    retries: Number($("retries").value) || 3,
+  };
+}
+
+async function run() {
+  if (!current) return;
+  const opts = readOptions();
+  try {
+    const job = await jpost("/api/projects/" + encodeURIComponent(current.name) + "/run", opts);
+    $("btn-run").disabled = true;
+    $("btn-cancel").disabled = false;
+    $("job-status").textContent = "排队中";
+    $("job-status").className = "tag running";
+    $("log").textContent = "";
+    poll(job.id);
+  } catch (e) {
+    $("log").textContent = "提交失败：" + e.message;
+  }
+}
+
+function poll(jobId) {
+  window.__h3_job_id = jobId;
+  clearInterval(jobTimer);
+  jobTimer = setInterval(async () => {
+    try {
+      const job = await jget("/api/project-jobs/" + jobId);
+      $("job-status").textContent = job.status;
+      $("job-status").className = "tag " + (job.status === "done" ? "done" : job.status === "error" ? "error" : "running");
+      $("log").textContent = (job.logs || []).join("\n") || "…";
+      $("log").scrollTop = $("log").scrollHeight;
+      const total = current ? current.shots.length : 1;
+      const done = (job.scenes || []).filter((s) => s.status === "done").length;
+      $("progress").style.width = Math.round(done / total * 100) + "%";
+      if (current) renderShots(current.shots, job);
+      if (job.video) {
+        $("output").innerHTML = `<video controls autoplay muted src="${job.video}"></video>`;
+      }
+      if (["done", "error", "cancelled"].includes(job.status)) {
+        clearInterval(jobTimer);
+        $("btn-run").disabled = false;
+        $("btn-cancel").disabled = true;
+        if (job.error) $("log").textContent += "\n" + job.error;
+      }
+    } catch (e) {
+      clearInterval(jobTimer);
+      $("log").textContent += "\n轮询失败：" + e.message;
+      $("btn-run").disabled = false;
+      $("btn-cancel").disabled = true;
+    }
+  }, 1500);
+}
+
+async function cancel() {
+  if (!window.__h3_job_id) return;
+  try {
+    await jpost("/api/project-jobs/" + window.__h3_job_id + "/cancel");
+  } catch (e) { $("log").textContent += "\n取消失败：" + e.message; }
+}
+
+$("btn-run").onclick = run;
+$("btn-cancel").onclick = cancel;
+health();
+loadProjects();
+setInterval(health, 5000);
+</script>
+</body>
+</html>

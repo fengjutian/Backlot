@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -77,6 +78,10 @@ class ShotResult:
     image: Path | None = None
     video: Path | None = None
     message: str = ""
+    #: 这一镜最终成片的帧间差异（``--qa-retry`` 时才量）。
+    qa_motion: float | None = None
+    #: QA 判定为静帧后自动重拍的次数（0 = 一次过）。
+    qa_attempts: int = 0
 
 
 @dataclass
@@ -93,6 +98,8 @@ class ProjectResult:
     qa: object | None = None
     #: QA 跑不起来的原因（缺 numpy/Pillow 等）。没跑 QA 时为 None。
     qa_error: str = ""
+    #: 是否被 ``should_stop`` 取消（已完成的镜头保留，未拼接）。
+    cancelled: bool = False
 
     @property
     def failed(self) -> list[ShotResult]:
@@ -214,10 +221,14 @@ def _shot_fingerprint(
     shot: project_mod.ProjectShot,
     style: StylePack | None,
     seed: int,
+    *,
+    motion: str | None = None,
 ) -> str:
     """这一镜产物的输入指纹。
 
     接力帧按**内容**参与哈希：上一镜重拍之后末帧变了，这一镜就该重跑。
+    ``motion`` 用于 QA 重拍后的最终指纹（此时 motion 是加强过的版本，
+    不能再用 ``shot.motion``）。
     """
     ref_paths: list[Path] = []
     if shot.relays and shot_index > 0:
@@ -230,7 +241,7 @@ def _shot_fingerprint(
     key_fields = {
         "kind": "project-shot",
         "core": shot.core,
-        "motion": shot.motion,
+        "motion": shot.motion if motion is None else motion,
         "sound": shot.sound,
         "music": shot.music,
         "video_prompt": shot_video_prompt(shot, shot_index + 1, style=style),
@@ -267,6 +278,10 @@ def run_project(
     only: Sequence[str] | None = None,
     skip: Sequence[str] | None = None,
     force: bool = False,
+    draft: bool = False,
+    qa_retry: int = 0,
+    should_stop: Callable[[], bool] | None = None,
+    on_shot: Callable[[ShotResult], None] | None = None,
     log: Logger = _noop,
 ) -> ProjectResult:
     """跑一个项目：逐镜接力出片 → 拼接 → 响度归一化。
@@ -277,6 +292,16 @@ def run_project(
     :param skip: 跳过这些镜 id。
     :param force: 已有产物也重跑（改了提示词/想要返工时用）。
         默认会比对 :mod:`h3.manifest` 里的输入指纹：参数没变才跳过。
+    :param draft: **草稿模式**。接力镜头不再生成首帧图，直接把上一镜末帧
+        当首帧（``skip_image``），产物统一带 ``-draft`` 后缀，不会覆盖正式成片。
+        8GB 卡上首帧图占单镜耗时约 3/4，草稿能把 12 镜从 ~1.7h 压到半小时级；
+        代价是构图/表演控制变弱，定稿用 ``--only`` 重跑选中的镜头即可。
+    :param qa_retry: 每镜视频生成后量一次帧间差异；判定为静帧（< 2.0）时
+        自动换 seed 重拍，最多重拍 N 次。需要 ``numpy`` + ``Pillow``，
+        缺依赖时只提示一次并跳过，不影响出片。
+    :param should_stop: 可选回调；返回真时在**镜头边界**停下（网页端取消用）。
+        已经落盘的镜头保留，不再拼接。
+    :param on_shot: 每镜结束（成功/失败/跳过）时回调一次，网页端用它更新卡片。
     :param out_name: 成片文件名，默认 ``<项目名>.mp4``。
     :param retries: 单镜最多尝试几次（含第一次）。
     :param dry_run: 只打印每镜的提示词/API 图，不提交、不联网。
@@ -297,6 +322,12 @@ def run_project(
     started = time.time()
     settings.ensure_dirs()
     result = ProjectResult(name=project.name)
+    qa_retry = max(0, int(qa_retry))
+
+    def push(shot_result: ShotResult) -> None:
+        result.shots.append(shot_result)
+        if on_shot is not None:
+            on_shot(shot_result)
 
     all_shots = list(project.shots)
     if start < 1:
@@ -338,6 +369,11 @@ def run_project(
     prefix = style_packs.with_style_suffix(
         prefix, project_style, explicit=project.style is not None,
     )
+    #: 正式产物的前缀。草稿模式借用正式接力帧时要用它去找文件。
+    base_prefix = prefix
+    if draft:
+        prefix = f"{prefix}-draft"
+        log("  草稿模式：接力镜头跳过首帧图，产物带 -draft 后缀")
 
     log(f"=== 项目「{project.title}」{len(indices)}/{len(all_shots)} 镜，"
         f"{project.total_frames} 帧 / {project.duration:.2f}s ===")
@@ -360,6 +396,10 @@ def run_project(
         index = shot_index + 1
         label = f"{prefix}-{shot.id}"
         log(f"\n=== 镜 {slot}/{len(indices)}  {label} · {shot.title} ===")
+        if should_stop is not None and should_stop():
+            log("  已取消：停止提交后续镜头，已完成的保留")
+            result.cancelled = True
+            break
 
         # ---- 风格底座 ----
         # ``None`` 是**合法值**：``@none`` 表示这一镜不加底座。
@@ -385,7 +425,7 @@ def run_project(
                 style=style,
             )
             log(f"--- 首帧图提示词 ---\n{texts.image}\n--- 视频提示词 ---\n{texts.video}")
-            result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
+            push(ShotResult(shot.id, True, 0.0, image_path, video_path,
                                            "dry-run"))
             continue
 
@@ -402,7 +442,7 @@ def run_project(
                     else "已存在（没有指纹记录），跳过；要重算加 --force"
                 )
                 log(f"    {detail}")
-                result.shots.append(ShotResult(shot.id, True, 0.0, image_path, video_path,
+                push(ShotResult(shot.id, True, 0.0, image_path, video_path,
                                                detail))
                 _pull_relay(ffmpeg, relay, prefix, shot, video_path, log)
                 continue
@@ -411,14 +451,23 @@ def run_project(
         # ---- 参考图：接力帧 / 资产 ----
         refs: list[Path] = []
         broken = False
+        relay_source: Path | None = None
         if shot.relays:
             if shot_index == 0:
                 log("    第一镜却要接力，没有上一镜可接")
                 broken = True
             else:
                 prev = relay / f"{prefix}-{all_shots[shot_index - 1].id}-last.png"
+                if draft and not prev.is_file():
+                    # 草稿可能从中间开跑（--from / --only）：正式跑留下的接力帧
+                    # 同样是「上一镜的末帧」，借来用比重新生成首帧图便宜得多。
+                    official = relay / f"{base_prefix}-{all_shots[shot_index - 1].id}-last.png"
+                    if official.is_file():
+                        prev = official
+                        log("    草稿：借用正式接力的末帧")
                 if prev.is_file():
                     refs.append(prev)
+                    relay_source = prev
                     if chain_broken:
                         log("    注意：之前有镜失败，这一镜是从头起的，不是接续")
                         chain_broken = False
@@ -439,7 +488,7 @@ def run_project(
                 break
             refs.append(src)
         if broken:
-            result.shots.append(ShotResult(shot.id, False, message="参考图缺失"))
+            push(ShotResult(shot.id, False, message="参考图缺失"))
             chain_broken = True
             continue
 
@@ -450,69 +499,121 @@ def run_project(
             log("    重启 ComfyUI（每镜一次）")
             if not comfy_restart(settings, log=log):
                 log("    重启失败，中止")
-                result.shots.append(ShotResult(shot.id, False, message="ComfyUI 重启失败"))
+                push(ShotResult(shot.id, False, message="ComfyUI 重启失败"))
                 chain_broken = True
                 continue
+        # ---- 草稿：跳过首帧图，直接把上一镜末帧当首帧 ----
+        skip_image = False
+        if draft and relay_source is not None:
+            image_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(relay_source, image_path)
+            skip_image = True
+            log("    草稿：复用上一镜末帧作首帧，跳过首帧图")
+
         clip_result = None
-        attempt = 1
-        restarts = 0
-        max_attempts = max(1, retries)
-        max_restarts = MAX_RESTARTS
+        best_result = None
+        best_seed = seed
+        best_motion = shot.motion
+        current_seed = seed
+        current_motion = shot.motion
+        qa_attempts = 0
+        qa_motion: float | None = None
         shot_started = time.time()
-        while attempt <= max_attempts:
-            if attempt > 1:
-                log(f"    重试 {attempt}/{max_attempts}")
-                clear_queue(client)
-                release_vram(client)
-                # OOM 之后 ComfyUI 的显存分配器要时间把碎片还给驱动，
-                # 睡太短下一次还是同一片残局 —— 10 秒是实测过的下限。
-                time.sleep(10)
-            if not wait_ready(client, log=log):
-                # ComfyUI 彻底不响应了：卡在 CUDA 分配器里出不来，
-                # 或者 sticky error 把 CUDA 上下文废了。
-                # 这两种情况**重试 prompt 毫无意义** —— 只能换进程。
-                if restarts >= max_restarts:
-                    log("    ComfyUI 一直没就绪，重启次数用完，中止")
+        # 外层管「QA 静帧重拍」，内层管「OOM / 服务没就绪重试」。
+        while True:
+            attempt = 1
+            restarts = 0
+            max_attempts = max(1, retries)
+            max_restarts = MAX_RESTARTS
+            while attempt <= max_attempts:
+                if attempt > 1:
+                    log(f"    重试 {attempt}/{max_attempts}")
+                    clear_queue(client)
+                    release_vram(client)
+                    # OOM 之后 ComfyUI 的显存分配器要时间把碎片还给驱动，
+                    # 睡太短下一次还是同一片残局 —— 10 秒是实测过的下限。
+                    time.sleep(10)
+                if not wait_ready(client, log=log):
+                    # ComfyUI 彻底不响应了：卡在 CUDA 分配器里出不来，
+                    # 或者 sticky error 把 CUDA 上下文废了。
+                    # 这两种情况**重试 prompt 毫无意义** —— 只能换进程。
+                    if restarts >= max_restarts:
+                        log("    ComfyUI 一直没就绪，重启次数用完，中止")
+                        break
+                    restarts += 1
+                    log(f"    ComfyUI 不响应，重启进程（第 {restarts}/{max_restarts} 次）")
+                    if not comfy_restart(settings, log=log):
+                        log("    重启失败，中止")
+                        break
+                    # 重启不消耗重试次数
+                    continue
+                try:
+                    clip_result = clip_mod.run_clip(
+                        client,
+                        settings,
+                        core=shot.core,
+                        name=label,
+                        refs=refs,
+                        frames=shot.frames,
+                        seed=current_seed,
+                        motion=current_motion,
+                        video_prompt=shot_video_prompt(shot, index, style=style),
+                        soundscape=shot.sound or None,
+                        style=style,
+                        width=shot.width,
+                        height=shot.height,
+                        skip_image=skip_image,
+                        # 项目模式**永远**不许减帧：时轴是写死的（docs/03 的卡秒剧本），
+                        # 悄悄缩短一镜会让整条片子的卡点全错。
+                        # 显存不足时只能压参考图/降首帧图分辨率，最后仍然失败就如实报错。
+                        allow_shorter=False,
+                        should_stop=should_stop,
+                        log=log,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log(f"    异常：{exc}")
+                    clip_result = None
+                if clip_result is not None and clip_result.ok:
                     break
-                restarts += 1
-                log(f"    ComfyUI 不响应，重启进程（第 {restarts}/{max_restarts} 次）")
-                if not comfy_restart(settings, log=log):
-                    log("    重启失败，中止")
-                    break
-                # 重启不消耗重试次数
-                continue
-            try:
-                clip_result = clip_mod.run_clip(
-                    client,
-                    settings,
-                    core=shot.core,
-                    name=label,
-                    refs=refs,
-                    frames=shot.frames,
-                    seed=seed,
-                    motion=shot.motion,
-                    video_prompt=shot_video_prompt(shot, index, style=style),
-                    soundscape=shot.sound or None,
-                    style=style,
-                    width=shot.width,
-                    height=shot.height,
-                    # 项目模式**永远**不许减帧：时轴是写死的（docs/03 的卡秒剧本），
-                    # 悄悄缩短一镜会让整条片子的卡点全错。
-                    # 显存不足时只能压参考图/降首帧图分辨率，最后仍然失败就如实报错。
-                    allow_shorter=False,
-                    log=log,
-                )
-            except Exception as exc:  # noqa: BLE001
-                log(f"    异常：{exc}")
-                clip_result = None
+                detail = clip_result.detail if clip_result is not None else "异常"
+                log(f"    失败：{detail}")
+                attempt += 1
+
             if clip_result is not None and clip_result.ok:
+                best_result = clip_result
+                best_seed = current_seed
+                best_motion = current_motion
+            if clip_result is None or not clip_result.ok:
+                if best_result is not None:
+                    # QA 重拍失败不该把上一版好片也丢掉。
+                    log("    QA 重拍失败，保留上一版")
+                    clip_result = best_result
+                    current_seed = best_seed
+                    current_motion = best_motion
                 break
-            detail = clip_result.detail if clip_result is not None else "异常"
-            log(f"    失败：{detail}")
-            attempt += 1
+            if qa_retry <= 0:
+                break
+
+            from . import qa as qa_mod
+
+            motion_value = _measure_shot_motion(ffmpeg, clip_result.video, settings, log)
+            if motion_value is None:
+                break
+            qa_motion = motion_value
+            if motion_value >= qa_mod.STILL_THRESHOLD:
+                break
+            if qa_attempts >= qa_retry:
+                log(f"    QA：重拍 {qa_attempts} 次后仍是静帧级"
+                    f"（帧间差异 {motion_value:.2f}），先收下这一版")
+                break
+            qa_attempts += 1
+            current_seed = seed + qa_attempts * 101
+            current_motion = _stronger_motion(shot.motion)
+            log(f"    QA：帧间差异 {motion_value:.2f} < {qa_mod.STILL_THRESHOLD:.1f}，"
+                f"自动重拍 {qa_attempts}/{qa_retry}（seed+{qa_attempts * 101}）")
 
         if clip_result is None or not clip_result.ok:
-            result.shots.append(
+            push(
                 ShotResult(shot.id, False, time.time() - shot_started,
                            message="渲染失败" if clip_result is None
                            else clip_result.detail[:300])
@@ -520,16 +621,32 @@ def run_project(
             chain_broken = True
             continue
 
-        result.shots.append(
+        if draft:
+            detail = "草稿（跳过首帧图）" if skip_image else "草稿（首镜）"
+        else:
+            detail = "ok"
+        if qa_attempts:
+            detail = f"QA 重拍 {qa_attempts} 次（帧间差异 {qa_motion:.2f}）"
+        push(
             ShotResult(shot.id, True, time.time() - shot_started,
-                       clip_result.image, clip_result.video, "ok")
+                       clip_result.image, clip_result.video, detail,
+                       qa_motion=qa_motion, qa_attempts=qa_attempts)
         )
         # 记下输入指纹：下次参数没变就跳过，变了就重跑。
-        manifest.mark(settings.clips_dir, video_path.name, key)
+        # QA 重拍会换 seed/motion，所以指纹按**最终生效**的那组记。
+        final_key = _shot_fingerprint(
+            settings, all_shots, shot_index, prefix, shot, style,
+            best_seed, motion=best_motion,
+        )
+        manifest.mark(settings.clips_dir, video_path.name, final_key)
         _pull_relay(ffmpeg, relay, prefix, shot, clip_result.video, log)
 
     # ---- 拼接 ----
-    if assemble and not dry_run and not full_run:
+    if should_stop is not None and should_stop():
+        result.cancelled = True
+    if result.cancelled and assemble and not dry_run:
+        log("  任务已取消：不拼接成片（已完成的片段保留在 work/clip/）")
+    if assemble and not dry_run and not full_run and not result.cancelled:
         # 护栏：分段跑只出片段，**不碰**成片。以前这里会拿本次窗口内的几镜
         # 拼到 ``<prefix>.mp4``，而那个名字正是全片的成片名——
         # 一次 ``--from 5 --limit 4`` 就能把 12 镜成片覆盖成 4 镜残片，
@@ -538,7 +655,7 @@ def run_project(
             f"  分段跑（{len(indices)}/{len(all_shots)} 镜），不拼接成片；"
             "跑完剩余镜头后再做一次不带 --from/--limit 的全量跑即可拼成片"
         )
-    if assemble and not dry_run and full_run:
+    if assemble and not dry_run and full_run and not result.cancelled:
         vids = [s.video for s in result.shots if s.ok and s.video]
         # 产物可能在跑的过程中被外部删掉（手滑清理、别的会话清理、
         # 磁盘工具误伤）。这时候直接交给 ffmpeg 只会得到一句
@@ -584,6 +701,33 @@ def run_project(
 
     result.seconds = time.time() - started
     return result
+
+
+def _measure_shot_motion(
+    ffmpeg: str,
+    video: Path,
+    settings: Settings,
+    log: Logger,
+) -> float | None:
+    """量一镜的帧间差异；缺依赖/量不出来时返回 ``None``（只提示一次）。"""
+    from . import qa as qa_mod
+
+    try:
+        metrics = qa_mod.measure_video(ffmpeg, Path(video), settings.work_dir)
+    except qa_mod.QaDependencyError as exc:
+        log(f"    QA 跳过：{exc}")
+        return None
+    except Exception as exc:  # noqa: BLE001 - 量不出来不该毁掉已出的片
+        log(f"    QA 测量失败：{exc}")
+        return None
+    return None if metrics is None else metrics.motion
+
+
+def _stronger_motion(motion: str) -> str:
+    """静帧重拍时把运动描述加强一档（确定性，不调 LLM）。"""
+    base = motion.strip().rstrip(".,;")
+    extra = "a clear continuous movement of the subject and the camera"
+    return f"{base}, {extra}" if base else extra
 
 
 def _first_asset(project: project_mod.Project, shot: project_mod.ProjectShot,

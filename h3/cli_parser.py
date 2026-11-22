@@ -290,6 +290,12 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     pp.add_argument("--skip", help="跳过指定镜 id，逗号分隔")
     pp.add_argument("--force", action="store_true",
                     help="已有产物也重跑（改了提示词/返工时用；默认按输入指纹跳过）")
+    pp.add_argument("--draft", action="store_true",
+                    help="草稿模式：接力镜头跳过首帧图（直接用上一镜末帧），"
+                         "产物带 -draft 后缀，不覆盖正式成片")
+    pp.add_argument("--qa-retry", type=int, default=0, metavar="N",
+                    help="每镜生成后量帧间差异，判为静帧时自动换 seed 重拍，"
+                         "最多 N 次（需要 numpy + Pillow）")
     pp.add_argument("--out", help="成片名前缀（默认用项目名）")
     pp.add_argument("--retries", type=int, default=3,
                     help="单镜最多尝试几次（含第一次；重试前会清队列 + 卸显存）")
@@ -337,6 +343,8 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     p.add_argument("--token", default=None,
                    help="访问 token（默认读 H3_WEB_TOKEN；设了才启用访问控制）。"
                         "非本机监听时强烈建议设置，第一次用 /?token=… 打开")
+    p.add_argument("--allow-insecure", action="store_true",
+                   help="绑定非本机地址且没设 token 时，确实要在无鉴权状态下暴露")
     p.set_defaults(func=commands["cmd_web"])
 
     p = sub.add_parser("assemble", parents=[common], help="合成成片")

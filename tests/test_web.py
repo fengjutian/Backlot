@@ -775,3 +775,68 @@ def test_health_does_not_touch_cuda_while_a_job_is_running(settings: Settings, m
 
     assert payload["comfy"] is True
     assert calls == [], "队列忙时不许读 /system_stats"
+
+
+# --------------------------------------------------------------------------
+# 项目运行台（/projects）
+# --------------------------------------------------------------------------
+
+
+def test_projects_page_is_served(client: TestClient):
+    r = client.get("/projects")
+    assert r.status_code == 200
+    assert "项目运行台" in r.text
+
+
+def test_projects_list_includes_builtin_projects(client: TestClient):
+    data = client.get("/api/projects").json()
+    names = {p["name"] for p in data["projects"]}
+    assert {"dragon-inn", "cyberpunk-duel"} <= names
+
+
+def test_project_detail_has_shots_and_eta(client: TestClient):
+    data = client.get("/api/projects/dragon-inn").json()
+    assert data["name"] == "dragon-inn"
+    assert len(data["shots"]) == 12
+    assert data["shots"][0]["id"] == "S01"
+    assert data["eta_seconds"] > 0
+
+
+def test_unknown_project_returns_404(client: TestClient):
+    assert client.get("/api/projects/no-such-project").status_code == 404
+
+
+def test_project_run_creates_job_and_reports_video(client: TestClient, settings: Settings,
+                                                   monkeypatch: pytest.MonkeyPatch):
+    from h3 import project_runner
+
+    monkeypatch.setattr(web_app, "ComfyClient", _OnlineComfy)
+
+    def fake_run(client_, settings_, proj, **kwargs):
+        video = settings_.clips_dir / "dragon-inn.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"film")
+        shot = project_runner.ShotResult("S01", True, 1.0, None, video, "ok")
+        if kwargs.get("on_shot"):
+            kwargs["on_shot"](shot)
+        return project_runner.ProjectResult(
+            name=proj.name, shots=[shot], video=video, seconds=1.0,
+        )
+
+    monkeypatch.setattr(web_app.project_runner_mod, "run_project", fake_run)
+    r = client.post("/api/projects/dragon-inn/run",
+                    json={"start": 1, "limit": 1, "only": "S01"})
+    assert r.status_code == 202
+    job_id = r.json()["id"]
+
+    import time
+
+    for _ in range(100):
+        job = client.get(f"/api/project-jobs/{job_id}").json()
+        if job["status"] in {"done", "error", "cancelled"}:
+            break
+        time.sleep(0.05)
+
+    assert job["status"] == "done"
+    assert job["video"] == "/media/dragon-inn.mp4"
+    assert job["scenes"][0]["status"] == "done"
