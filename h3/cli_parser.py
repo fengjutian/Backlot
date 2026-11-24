@@ -279,6 +279,20 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     pp.set_defaults(func=commands["cmd_project_assets"])
 
     pp = project_sub.add_parser(
+        "ab", parents=[common],
+        help="单镜 A/B：同提示词跑 N 个 seed，按运动量选最好的一版")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--shot", required=True, help="只跑这一镜（如 S09）")
+    pp.add_argument("--candidates", type=int, default=3,
+                    help="候选数量（默认 3）")
+    pp.add_argument("--seed-step", type=int, default=101,
+                    help="候选之间的 seed 步长（默认 101）")
+    pp.add_argument("--apply", action="store_true",
+                    help="把运动量最大的一版写回正式产物（会更新 manifest）")
+    pp.add_argument("--ffmpeg", help="ffmpeg 可执行文件路径")
+    pp.set_defaults(func=commands["cmd_project_ab"])
+
+    pp = project_sub.add_parser(
         "lint", parents=[common],
         help="提交前静态检查：否定词/角色 look/参考图/占位符/relay_at")
     pp.add_argument("name", help="项目名（如 dragon-inn）")

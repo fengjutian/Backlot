@@ -133,7 +133,7 @@ def build_command(
         "-map", "[v]", "-map", "[a]",
         "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
         "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
         "-movflags", "+faststart",
         str(dest),
     ]

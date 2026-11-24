@@ -26,6 +26,7 @@ from pathlib import Path
 from . import advice as advice_mod
 from . import cli_parser
 from . import assemble as assemble_mod
+from . import ab as ab_mod
 from . import clip as clip_mod
 from . import deliver as deliver_mod
 from . import console as console_mod
@@ -742,6 +743,66 @@ def cmd_project_lint(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_project_ab(args: argparse.Namespace) -> int:
+    """``h3 project ab`` —— 单镜多 seed，按运动量选最好的一版。"""
+    settings = _settings_from_args(args)
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    shot = project.shot(args.shot)
+    if shot is None:
+        _echo(f"失败: 项目里没有镜 {args.shot}")
+        return 1
+    log = _make_logger(args.verbose)
+    client = _client(settings)
+    try:
+        candidates = ab_mod.generate_candidates(
+            client, settings, project, shot,
+            count=args.candidates, step=args.seed_step,
+            ffmpeg=args.ffmpeg, log=log,
+        )
+    except (ComfyError, ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+
+    _echo("")
+    _echo(f"候选（{shot.id} · {shot.title}）")
+    _echo(f"{'#':<4}{'seed':>12}{'帧间差异':>10}   视频")
+    for c in candidates:
+        motion = "-" if c.motion is None else f"{c.motion:.2f}"
+        video = str(c.video) if c.video else "失败"
+        _echo(f"{c.index:<4}{c.seed:>12}{motion:>10}   {video}")
+
+    best = ab_mod.pick_best(candidates)
+    if best is None:
+        _echo("没有成功候选。")
+        return 1
+    _echo("")
+    _echo(f"最佳：候选 {best.index} · seed {best.seed} · 运动 {best.motion:.2f}")
+    if args.apply:
+        try:
+            final = ab_mod.apply_best(
+                settings, project, shot, best,
+                ffmpeg=args.ffmpeg, log=log,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            _echo(f"失败: {exc}")
+            return 1
+        _echo(f"已写回：{final}")
+        _echo("注意：下游镜头接力帧已变化，需要重跑后续镜头再拼片。")
+        return 0
+
+    bump = best.index * args.seed_step
+    _echo("应用到正式产物：")
+    _echo(
+        f"  python -m h3 project run {project.name} --only {shot.id} "
+        f"--force --seed-bump {bump} --no-assemble"
+    )
+    return 0
+
+
 def cmd_project_assets(args: argparse.Namespace) -> int:
     """``h3 project assets <name>`` —— 生成项目自带的资产底图（定妆照）。
 
@@ -1266,6 +1327,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_story": cmd_story,
         "cmd_project_list": cmd_project_list,
         "cmd_project_show": cmd_project_show,
+        "cmd_project_ab": cmd_project_ab,
         "cmd_project_lint": cmd_project_lint,
         "cmd_project_assets": cmd_project_assets,
         "cmd_project_run": cmd_project_run,
@@ -1288,7 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
     command = getattr(args, "command", "")
     needs_lock = command in {"gen", "clip", "story", "assemble", "all"} or (
         command == "project"
-        and getattr(args, "project_command", "") in {"run", "assets"}
+        and getattr(args, "project_command", "") in {"run", "assets", "ab"}
     )
     if needs_lock and not getattr(args, "dry_run", False):
         settings = _settings_from_args(args)

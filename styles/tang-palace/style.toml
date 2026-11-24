@@ -1,0 +1,46 @@
+id = "tang-palace"
+title = "大明宫词 / 唐代宫廷烛光"
+description = "李少红式唐代宫廷：35mm 复古柔光、青灰暗调、烛火侧光、素色纱幔"
+version = "1"
+prompt_file = "style.txt"
+
+# 16:9 球面镜头，不是 2.35 宽银幕。
+anamorphic = false
+aspect = 1.7778
+target_lufs = -20.0
+
+video_header = "Live-action Chinese historical palace drama, a 35mm film frame from a 2000s Tang dynasty production."
+
+default_sound = "a quiet Tang bedchamber at night, one candle wick crackling softly, faint silk rustle, a distant wooden watchman's clapper far away"
+
+[[sound_rules]]
+keys = ["烛", "candle", "flame", "fire"]
+phrase = "a candle wick crackling and sputtering, a soft flutter of flame"
+
+[[sound_rules]]
+keys = ["纱", "gauze", "silk", "curtain", "布"]
+phrase = "thin silk and gauze stirring in the still air"
+
+[[sound_rules]]
+keys = ["衣", "sleeve", "fabric", "robe"]
+phrase = "the faint dry whisper of silk sleeves shifting"
+
+[[sound_rules]]
+keys = ["呼吸", "breath", "breathing"]
+phrase = "a shallow unsteady breath held and released"
+
+[[sound_rules]]
+keys = ["窗", "wind", "风", "lattice"]
+phrase = "a low night wind pressing faintly at the lattice window"
+
+[[sound_rules]]
+keys = ["更", "watchman", "clapper", "夜"]
+phrase = "a distant wooden watchman's clapper, three slow beats far away"
+
+[[sound_rules]]
+keys = ["哭", "tear", "sob"]
+phrase = "a small wet catch in the throat, barely audible"
+
+[[sound_rules]]
+keys = ["屋", "room", "chamber", "殿"]
+phrase = "the dry hush of a large old wooden chamber, a faint beam creak"

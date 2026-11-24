@@ -94,6 +94,7 @@ minimax-h3/
 │   ├── client.py                   ComfyUI HTTP 客户端
 │   ├── runner.py                   批量调度（断点续跑、串行、计时）
 │   ├── assemble.py                 ffmpeg 裁剪 / 拼接 / 淡入淡出
+│   ├── deliver.py                  交付后处理：2× 上采样 / 片名 / 底噪 / 切点微淡
 │   ├── console.py                  控制台输出编码自适应（中文 Windows 不乱码）
 │   ├── clip.py                     旁路入口：给一句提示词就出一段带音效的视频
 │   ├── storyboard.py               旁路入口：给一段故事自动拆分镜并串成一条
@@ -217,6 +218,10 @@ python -m h3 -v project run dragon-inn --qa    # 跑完顺带做量化验收（�
 python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
 python -m h3 -v project run dragon-inn --only S07 --force --seed-bump 17  # 单镜换一版
 python -m h3 -v project run dragon-inn --restart-each-shot  # 长批防显存退化
+
+# 交付层：2× 上采样 + 片名 + 底噪 + 切点微淡
+python -m h3 deliver work/clip/dragon-inn.mp4 --scale 2 --title "龙门客栈" \
+    --bed-db -42 --cuts 1.625,3.25,4.875
 ```
 
 > **分段跑不拼成片**：`--from/--limit` 只补片段，只有覆盖全片的那次运行才写

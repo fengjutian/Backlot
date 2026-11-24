@@ -428,3 +428,17 @@ def test_cli_project_lint_parser():
     assert args.command == "project"
     assert args.project_command == "lint"
     assert args.name == "dragon-inn"
+
+def test_deliver_dry_run_prints_command(tmp_path, capsys, monkeypatch):
+    src = tmp_path / "v.mp4"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(cli.assemble_mod, "find_ffmpeg", lambda *a, **k: "ffmpeg")
+    monkeypatch.setattr(cli.assemble_mod, "probe_duration", lambda *a, **k: 1.0)
+    code = cli.main([
+        "deliver", str(src), "--work-dir", str(tmp_path),
+        "--scale", "2", "--title", "龙门客栈", "--dry-run",
+    ])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "scale=iw*2" in out
+    assert "drawtext" in out
