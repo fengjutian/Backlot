@@ -94,3 +94,24 @@ def test_measure_video_uses_rawvideo_and_keeps_only_the_mid_frame(tmp_path):
     assert metrics.motion > 1.0, "测试图案逐帧变化，不该被判成静帧"
     assert (keep / "S01-mid.png").is_file()
     assert not list(tmp_path.glob("f*.png")), "不该再落逐帧 PNG"
+
+def test_expected_still_shot_is_not_a_problem():
+    report = qa.QaReport(
+        [_row("S01"), _row("S08", motion=1.2)],
+        expected_still=frozenset({"S08"}),
+    )
+    assert [r.id for r in report.unexpected_stills] == []
+    assert report.problems == []
+    assert report.ok
+    assert "其中有意静止 1" in report.summary()
+    assert "静帧级（有意）" in report.render()
+
+
+def test_unexpected_still_still_fails():
+    report = qa.QaReport(
+        [_row("S01"), _row("S09", motion=1.2)],
+        expected_still=frozenset({"S08"}),
+    )
+    assert [r.id for r in report.unexpected_stills] == ["S09"]
+    assert any("S09 是静帧级" in p for p in report.problems)
+    assert not report.ok

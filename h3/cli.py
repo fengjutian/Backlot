@@ -27,6 +27,7 @@ from . import advice as advice_mod
 from . import cli_parser
 from . import assemble as assemble_mod
 from . import clip as clip_mod
+from . import deliver as deliver_mod
 from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, history as history_mod, plan, prompts as prompts_mod, runner
@@ -860,6 +861,7 @@ def cmd_project_run(args: argparse.Namespace) -> int:
             force=args.force,
             draft=args.draft,
             qa_retry=args.qa_retry,
+            seed_bump=args.seed_bump,
             log=log,
         )
     except (ComfyError, ValueError, FileNotFoundError) as exc:
@@ -1111,6 +1113,46 @@ def cmd_assemble(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_deliver(args: argparse.Namespace) -> int:
+    """``h3 deliver`` —— 成片交付后处理。"""
+    settings = _settings_from_args(args)
+    src = Path(args.video)
+    if not src.is_file():
+        _echo(f"失败: 找不到 {src}")
+        return 1
+    dest = (
+        Path(args.out) if args.out
+        else settings.work_dir / "deliver" / f"{src.stem}-{args.scale}x.mp4"
+    )
+    cuts = tuple(
+        float(part) for part in (args.cuts or "").split(",") if part.strip()
+    )
+    opts = deliver_mod.DeliverOptions(
+        scale=args.scale,
+        fade_in=args.fade_in,
+        fade_out=args.fade_out,
+        title=args.title or "",
+        font=args.font or deliver_mod.DEFAULT_FONT,
+        bed_db=args.bed_db,
+        cut_fade_ms=args.cut_fade_ms,
+        cuts=cuts,
+        crf=args.crf,
+    )
+    ffmpeg = assemble_mod.find_ffmpeg(args.ffmpeg)
+    try:
+        if args.dry_run:
+            duration = assemble_mod.probe_duration(src, "", ffmpeg)
+            cmd = deliver_mod.build_command(ffmpeg, src, dest, duration, opts)
+            _echo(" ".join(cmd))
+            return 0
+        deliver_mod.render(src, dest, opts=opts, ffmpeg=ffmpeg, log=_echo)
+    except (OSError, RuntimeError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    _echo(f"交付成片：{dest}")
+    return 0
+
+
 def cmd_contact(args: argparse.Namespace) -> int:
     """生成一张 HTML 缩略图墙，方便一眼扫过全部产物。"""
     settings = _settings_from_args(args)
@@ -1230,6 +1272,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_predict": cmd_predict,
         "cmd_web": cmd_web,
         "cmd_assemble": cmd_assemble,
+        "cmd_deliver": cmd_deliver,
         "cmd_contact": cmd_contact,
         "cmd_all": cmd_all,
     })

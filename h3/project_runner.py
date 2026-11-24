@@ -304,6 +304,7 @@ def run_project(
     force: bool = False,
     draft: bool = False,
     qa_retry: int = 0,
+    seed_bump: int = 0,
     should_stop: Callable[[], bool] | None = None,
     on_shot: Callable[[ShotResult], None] | None = None,
     log: Logger = _noop,
@@ -322,7 +323,10 @@ def run_project(
         代价是构图/表演控制变弱，定稿用 ``--only`` 重跑选中的镜头即可。
     :param qa_retry: 每镜视频生成后量一次帧间差异；判定为静帧（< 2.0）时
         自动换 seed 重拍，最多重拍 N 次。需要 ``numpy`` + ``Pillow``，
-        缺依赖时只提示一次并跳过，不影响出片。
+        缺依赖时只提示一次并跳过，不影响出片。``expected_motion="still"``
+        的镜头只量不重拍。
+    :param seed_bump: 所有镜头的 seed 统一偏移（用于换构图/换一版）。
+        参与指纹，所以会触发重跑。
     :param should_stop: 可选回调；返回真时在**镜头边界**停下（网页端取消用）。
         已经落盘的镜头保留，不再拼接。
     :param on_shot: 每镜结束（成功/失败/跳过）时回调一次，网页端用它更新卡片。
@@ -461,6 +465,8 @@ def run_project(
             continue
 
         seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(core)
+        if seed_bump:
+            seed = (seed + int(seed_bump)) % (2**31 - 1)
         key = _shot_fingerprint(settings, all_shots, shot_index, prefix,
                                 shot, style, seed, core=core,
                                 ref_max_side=ref_side)
@@ -725,6 +731,10 @@ def run_project(
                         ffmpeg=ffmpeg,
                         out_dir=settings.work_dir / "qa",
                         sheet_name=f"{prefix}-qa.png",
+                        still_ids=[
+                            s.id for s in project.shots
+                            if s.expected_motion == "still"
+                        ],
                     )
                 except qa_mod.QaDependencyError as exc:
                     result.qa_error = str(exc)

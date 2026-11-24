@@ -1127,3 +1127,13 @@ def test_shot_ref_max_side_override_reaches_run_clip(run_env):
     )
     project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
     assert env["clip_calls"][0]["ref_max_side"] == 768
+
+def test_seed_bump_offsets_derived_seed(run_env):
+    env = run_env
+    shot = project.ProjectShot(id="S01", title="x", core="a scene", motion="walks")
+    proj = project.Project(name="fake", title="Fake", shots=(shot,))
+    project_runner.run_project(
+        None, env["settings"], proj, seed_bump=17, log=env["logs"].append,
+    )
+    base = project_runner.clip_mod.derive_seed(shot.core)
+    assert env["clip_calls"][0]["seed"] == (base + 17) % (2**31 - 1)

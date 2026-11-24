@@ -251,9 +251,9 @@ _SHOTS = (
             "floor and the same firelight"
         ),
         motion=(
-            "the hand drags the sabre across the floorboards and tightens "
-            "on the hilt, the white hem sweeps past, the camera tracks "
-            "along the floor"
+            "the gloved hand tightens on the hilt, the sabre slides a few "
+            "centimeters across the floorboards, the white hem sweeps past "
+            "the top of the frame, the camera stays low and steady"
         ),
         sound=(
             "leather and metal scraping across rough wood, the scrape "
@@ -359,7 +359,9 @@ _SHOTS = (
         id="S11",
         title="三人尽倒 · 收势",
         frames=39,
+        expected_motion="still",
         refs=("prev",),
+        characters=("ling-shuang",),
         core=(
             "Wide shot inside the same inn hall, the three Dongchang agents "
             "lying still on the wooden floorboards, the same woman from {P1} "

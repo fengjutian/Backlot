@@ -79,6 +79,8 @@ class QaReport:
 
     rows: list[ShotMetrics]
     sheet: Path | None = None
+    #: 明确标记为「本来就应该静」的镜头 id（ProjectShot.expected_motion）。
+    expected_still: frozenset[str] = frozenset()
 
     @property
     def average_motion(self) -> float:
@@ -87,6 +89,11 @@ class QaReport:
     @property
     def stills(self) -> list[ShotMetrics]:
         return [r for r in self.rows if r.still]
+
+    @property
+    def unexpected_stills(self) -> list[ShotMetrics]:
+        """静帧级里**没有**标记 expected_motion="still" 的镜头。"""
+        return [r for r in self.stills if r.id not in self.expected_still]
 
     @property
     def tone_spread(self) -> float:
@@ -99,7 +106,7 @@ class QaReport:
     def problems(self) -> list[str]:
         out = [
             f"{r.id} 是静帧级（帧间差异 {r.motion:.2f} < {STILL_THRESHOLD:.1f}）"
-            for r in self.stills
+            for r in self.unexpected_stills
         ]
         if self.tone_spread > TONE_SPREAD_WARN:
             out.append(
@@ -115,9 +122,14 @@ class QaReport:
     def summary(self) -> str:
         if not self.rows:
             return "没有量到任何镜头"
+        intentional = len(self.stills) - len(self.unexpected_stills)
+        still_note = ""
+        if intentional:
+            still_note = f"（其中有意静止 {intentional}）"
         return (
             f"平均帧间差异 {self.average_motion:.2f}"
             f" | 静帧级镜数(<{STILL_THRESHOLD:.1f}) {len(self.stills)}/{len(self.rows)}"
+            f"{still_note}"
             f" | 主体亮度极差 {self.tone_spread:.1f}"
             + ("  <- 漂移过大" if self.tone_spread > TONE_SPREAD_WARN else "")
         )
@@ -130,7 +142,12 @@ class QaReport:
         )
         lines.append("-" * 78)
         for r in self.rows:
-            flag = "  <- 静帧级" if r.still else ""
+            if r.still and r.id in self.expected_still:
+                flag = "  <- 静帧级（有意）"
+            elif r.still:
+                flag = "  <- 静帧级"
+            else:
+                flag = ""
             lines.append(
                 f"{r.id:<8}{r.frames:>5}{r.motion:>10.2f}{r.max_jump:>10.2f}"
                 f"{r.bright:>10.1f}   "
@@ -355,11 +372,13 @@ def evaluate(
     ffmpeg: str | None = None,
     out_dir: Path | None = None,
     sheet_name: str = "qa-contact.png",
+    still_ids: Sequence[str] = (),
 ) -> QaReport:
     """量一批镜头，可选输出人物对照图。
 
     :param labels: 每段视频对应的镜 id（默认用文件名）。
     :param out_dir: 给了就写对照图，中间帧落在 ``_frames/``。
+    :param still_ids: 明确标记为「本来就应该静」的镜 id；不算问题。
     """
     _need_deps()
     exe = assemble.find_ffmpeg(ffmpeg)
@@ -379,7 +398,7 @@ def evaluate(
     sheet: Path | None = None
     if out_dir is not None and rows:
         sheet = contact_sheet(rows, out_dir / sheet_name, keep or out_dir)
-    return QaReport(rows=rows, sheet=sheet)
+    return QaReport(rows=rows, sheet=sheet, expected_still=frozenset(still_ids))
 
 
 def evaluate_project(project, clips_dir: Path, *, ffmpeg: str | None = None,
@@ -391,4 +410,8 @@ def evaluate_project(project, clips_dir: Path, *, ffmpeg: str | None = None,
     return evaluate(
         videos, labels=labels, ffmpeg=ffmpeg, out_dir=out_dir,
         sheet_name=f"{prefix}-qa.png",
+        still_ids=[
+            shot.id for shot in project.shots
+            if getattr(shot, "expected_motion", "action") == "still"
+        ],
     )

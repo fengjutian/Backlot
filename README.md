@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 699 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 707 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -121,7 +121,7 @@ minimax-h3/
 │   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          699 项 pytest 回归测试
+└── tests/                          707 项 pytest 回归测试
 ```
 
 ---
@@ -215,6 +215,8 @@ python -m h3 -v project run dragon-inn --draft # 草稿：跳过首帧图，约�
 python -m h3 -v project run dragon-inn --only S08 --force --qa-retry 2  # 静帧自动重拍
 python -m h3 -v project run dragon-inn --qa    # 跑完顺带做量化验收（静帧/色调漂移）
 python -m h3 -v project run dragon-inn --from 7 --limit 6   # 断点续跑
+python -m h3 -v project run dragon-inn --only S07 --force --seed-bump 17  # 单镜换一版
+python -m h3 -v project run dragon-inn --restart-each-shot  # 长批防显存退化
 ```
 
 > **分段跑不拼成片**：`--from/--limit` 只补片段，只有覆盖全片的那次运行才写
@@ -413,7 +415,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 699 项测试
+python -m pytest tests -q      # 707 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

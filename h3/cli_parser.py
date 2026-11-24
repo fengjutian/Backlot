@@ -299,6 +299,8 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     pp.add_argument("--draft", action="store_true",
                     help="草稿模式：接力镜头跳过首帧图（直接用上一镜末帧），"
                          "产物带 -draft 后缀，不覆盖正式成片")
+    pp.add_argument("--seed-bump", type=int, default=0,
+                    help="所有镜头 seed 统一偏移（换构图/换一版；参与指纹）")
     pp.add_argument("--qa-retry", type=int, default=0, metavar="N",
                     help="每镜生成后量帧间差异，判为静帧时自动换 seed 重拍，"
                          "最多 N 次（需要 numpy + Pillow）")
@@ -369,6 +371,26 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     p.add_argument("--title-font", help="字体文件路径（.ttf/.otf）")
     p.add_argument("--keep-temp", action="store_true", help="保留中间文件")
     p.set_defaults(func=commands["cmd_assemble"])
+
+    p = sub.add_parser(
+        "deliver", parents=[common],
+        help="交付后处理：2× 上采样 / 淡入淡出 / 片名 / 底噪 / 切点微淡")
+    p.add_argument("video", help="输入成片（如 work/clip/dragon-inn.mp4）")
+    p.add_argument("--out", help="输出路径（默认 work/deliver/<name>-2x.mp4）")
+    p.add_argument("--scale", type=int, default=2, help="上采样倍数（1=不上采样）")
+    p.add_argument("--fade-in", type=float, default=0.4, help="片头淡入秒数")
+    p.add_argument("--fade-out", type=float, default=0.6, help="片尾淡出秒数")
+    p.add_argument("--title", help="叠加片名（中文用默认微软雅黑）")
+    p.add_argument("--font", default=None, help="片名字体路径")
+    p.add_argument("--bed-db", type=float, default=None,
+                   help="铺底噪的增益（如 -42；默认不铺）")
+    p.add_argument("--cuts", help="镜头切点秒数，逗号分隔（做 45ms 微淡）")
+    p.add_argument("--cut-fade-ms", type=int, default=45,
+                   help="切点微淡宽度（毫秒，0=关）")
+    p.add_argument("--crf", type=int, default=17, help="x264 CRF（越小越清晰）")
+    p.add_argument("--ffmpeg", help="ffmpeg 可执行文件路径")
+    p.add_argument("--dry-run", action="store_true", help="只打印命令，不编码")
+    p.set_defaults(func=commands["cmd_deliver"])
 
     p = sub.add_parser("contact", parents=[common], help="生成产物缩略图墙")
     p.set_defaults(func=commands["cmd_contact"])

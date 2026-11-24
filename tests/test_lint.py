@@ -89,3 +89,10 @@ def test_invalid_expected_motion_is_rejected():
 def test_negative_ref_max_side_is_rejected():
     with pytest.raises(ValueError, match="ref_max_side"):
         ProjectShot(id="S01", title="x", core="a scene", ref_max_side=-1)
+
+def test_weak_identity_description_without_characters_warns():
+    proj = _project(ProjectShot(id="S01", title="x",
+                                core="the same woman from {P1} turns",
+                                motion="she turns"))
+    issues = lint.lint_project(proj)
+    assert any(i.level == "warn" and "相对身份" in i.message for i in issues)
