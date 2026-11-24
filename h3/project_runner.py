@@ -600,6 +600,7 @@ def run_project(
                         style=style,
                         width=shot.width,
                         height=shot.height,
+                        video_res=shot.video_res,
                         ref_max_side=ref_side,
                         skip_image=skip_image,
                         # 项目模式**永远**不许减帧：时轴是写死的（docs/03 的卡秒剧本），

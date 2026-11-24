@@ -56,8 +56,8 @@ XUE_SHAO_LOOK = (
 )
 
 CHARACTERS = (
-    Character(id="taiping", look=TAIPING_LOOK, anchor="A1"),
-    Character(id="xue-shao", look=XUE_SHAO_LOOK, anchor="A2"),
+    Character(id="taiping", look=TAIPING_LOOK, anchor="T1"),
+    Character(id="xue-shao", look=XUE_SHAO_LOOK, anchor="T2"),
 )
 
 #: 同一间厢房，逐镜复用同一段描述 —— 景别全在胸口以上，背景只需要「对得上」。
@@ -69,7 +69,7 @@ ROOM = (
 
 ASSETS = (
     Asset(
-        id="A1",
+        id="T1",
         title="太平 · 定妆（淡绿襦裙）",
         width=1024,
         height=1024,
@@ -91,7 +91,7 @@ ASSETS = (
         ),
     ),
     Asset(
-        id="A2",
+        id="T2",
         title="薛绍 · 定妆（素色圆领袍）",
         width=1024,
         height=1024,
@@ -120,7 +120,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A2",),
+        video_res=FRAME_RES,
+        refs=("T2",),
         characters=("xue-shao",),
         core=(
             "Tight close-up on Xue Shao's face and shoulders filling the frame, "
@@ -151,7 +152,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A1",),
+        video_res=FRAME_RES,
+        refs=("T1",),
         characters=("taiping",),
         core=(
             "Tight close-up on the princess's face and shoulders, the same "
@@ -179,7 +181,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A2",),
+        video_res=FRAME_RES,
+        refs=("T2",),
         characters=("xue-shao",),
         core=(
             "Over-the-shoulder close shot from behind the princess: the blurred "
@@ -206,7 +209,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A1",),
+        video_res=FRAME_RES,
+        refs=("T1",),
         characters=("taiping",),
         core=(
             "Medium close shot of the princess from the chest up, the same "
@@ -233,17 +237,20 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A2",),
+        video_res=FRAME_RES,
+        refs=("T2",),
         characters=("xue-shao",),
         core=(
-            "Extreme close-up on Xue Shao's eyes and mouth, the same nobleman from "
-            "{P1}, the candle flame reflected as two small points in his dark "
-            "eyes, the far side of his face in deep blue-grey shadow, a faint "
-            "sheen at his lower lid, his lips pressed thin"
+            "Tight close-up on Xue Shao's face from the collarbone up, the same "
+            "nobleman from {P1}, the candle flame reflected as two small points in "
+            "his dark eyes, the far side of his face sunk in deep blue-grey "
+            "shadow, a faint sheen at his lower lid, his lips pressed thin, the "
+            "ivory collar of his round-collar robe at the frame edge"
         ),
         motion=(
-            "his eyes lower, his throat moves as he swallows, the flame reflection "
-            "trembles in his eyes, his lips part to speak"
+            "the camera holds steady in one continuous take, his eyes lower and "
+            "then lift, his throat moves as he swallows, the flame reflection "
+            "trembles in his eyes, his lips part to speak, his breath shallow"
         ),
         sound=(
             "a candle flame wavering, and a low male voice almost a whisper, weary "
@@ -258,7 +265,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A1",),
+        video_res=FRAME_RES,
+        refs=("T1",),
         characters=("taiping",),
         core=(
             "Close-up on the princess's face, the same princess from {P1}, her "
@@ -283,7 +291,8 @@ SHOTS = (
         frames=73,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A1", "A2"),
+        video_res=FRAME_RES,
+        refs=("T1", "T2"),
         characters=("taiping", "xue-shao"),
         core=(
             "Medium two-shot in profile, the same princess from {P1} on the left in "
@@ -311,7 +320,8 @@ SHOTS = (
         frames=39,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
-        refs=("A1",),
+        video_res=FRAME_RES,
+        refs=("T1",),
         characters=("taiping",),
         core=(
             "Tight close-up on the princess's face filling the frame, the same "
@@ -324,8 +334,9 @@ SHOTS = (
             "down her cheek as the candle flame flickers once"
         ),
         sound=(
-            "a single soft breath, a candle flame guttering, and a clear young "
-            'female voice, very quiet: "我懂。"'
+            "a single soft breath, a candle flame guttering, then a clear young "
+            'female voice speaking one short line alone in the silence, quiet and '
+            'certain: "我懂。"'
         ),
         music="the strings resolve into one long low note and fade",
         note="定格收在眼睛上。台词两个字，气口比字更重要。",
@@ -349,7 +360,7 @@ PROJECT = Project(
     name="tang-palace",
     title="大明宫词 · 新婚夜",
     style="tang-palace",
-    asset_refs=("A1", "A2"),
+    asset_refs=("T1", "T2"),
     assets=ASSETS,
     characters=CHARACTERS,
     shots=SHOTS,

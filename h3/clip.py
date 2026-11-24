@@ -299,6 +299,7 @@ def run_clip(
     style: StylePack | str | None = prompts.DEFAULT_STYLE_PACK,
     width: int = CLIP_IMAGE_RES[0],
     height: int = CLIP_IMAGE_RES[1],
+    video_res: tuple[int, int] | None = None,
     steps: int = graphs.VIDEO_SAMPLER["steps"],
     lora_name: str | None = graphs.VIDEO_LORA_8STEP,
     attention: str | None = graphs.VIDEO_SAMPLER["attention"],
@@ -352,6 +353,10 @@ def run_clip(
         raise ValueError(
             f"帧数必须落在 17k+5 网格上（5/22/39/56/73...），得到 {frames}"
         )
+    video_width, video_height = video_res or CLIP_VIDEO_RES
+    for _value, _name in ((video_width, "video_width"), (video_height, "video_height")):
+        if _value % 32:
+            raise ValueError(f"{_name} 必须是 32 的倍数，得到 {_value}")
 
     started = time.time()
     clips_dir = settings.clips_dir
@@ -387,6 +392,7 @@ def run_clip(
         "video_prompt": texts.video,
         "width": width,
         "height": height,
+        "video_res": list(video_res or CLIP_VIDEO_RES),
         "frames": frames,
         "seed": seed,
         "steps": steps,
@@ -590,8 +596,8 @@ def run_clip(
         used_frames = step.frames or frames
         video_graph = graphs.build_video_graph(
             prompt=texts.video,
-            width=CLIP_VIDEO_RES[0],
-            height=CLIP_VIDEO_RES[1],
+            width=video_width,
+            height=video_height,
             length=used_frames,
             noise_seed=seed + 1000,
             first_frame=uploaded,
@@ -637,7 +643,7 @@ def run_clip(
             history_mod.record(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
                 ok=False, frames=used_frames,
-                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                width=video_width, height=video_height, refs=1,
                 stage=history_mod.STAGE_VIDEO,
                 style=style_id,
             )
@@ -651,7 +657,7 @@ def run_clip(
             history_mod.record(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", result.seconds,
                 ok=True, frames=used_frames,
-                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                width=video_width, height=video_height, refs=1,
                 vram_mib=result.vram_peak_mib,
                 stage=history_mod.STAGE_VIDEO,
                 style=style_id,
@@ -661,7 +667,7 @@ def run_clip(
             history_mod.record(
                 settings, history_mod.KIND_VIDEO, f"clip/{name}", 0.0,
                 ok=False, frames=used_frames,
-                width=CLIP_VIDEO_RES[0], height=CLIP_VIDEO_RES[1], refs=1,
+                width=video_width, height=video_height, refs=1,
                 stage=history_mod.STAGE_VIDEO,
                 style=style_id,
             )

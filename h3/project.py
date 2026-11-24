@@ -140,6 +140,9 @@ class ProjectShot(MediaSpec):
     relay_at: float = -0.08
     expected_motion: str = "action"
     ref_max_side: int | None = None
+    #: 视频分辨率 ``(宽, 高)``，覆盖内置的 1216×512。``None`` = 沿用 1216×512。
+    #: 首帧图和视频必须同一个画幅，否则 i2v 会把 16:9 的构图拉成 2.35:1。
+    video_res: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if not valid_frames(self.frames):
@@ -159,6 +162,13 @@ class ProjectShot(MediaSpec):
                 f"镜 {self.id} 的 expected_motion="
                 f"{self.expected_motion!r}，只能是 'still' / 'action'"
             )
+        if self.video_res is not None:
+            for _value, _name in zip(self.video_res, ("宽", "高")):
+                if int(_value) % 32:
+                    raise ValueError(
+                        f"镜 {self.id} 的 video_res 必须是 32 的倍数，"
+                        f"得到 {self.video_res}"
+                    )
         if self.ref_max_side is not None and self.ref_max_side < 0:
             raise ValueError(
                 f"镜 {self.id} 的 ref_max_side={self.ref_max_side} 不能为负"
