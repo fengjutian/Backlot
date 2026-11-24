@@ -1128,6 +1128,31 @@ def test_shot_ref_max_side_override_reaches_run_clip(run_env):
     project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
     assert env["clip_calls"][0]["ref_max_side"] == 768
 
+def test_video_res_defaults_to_none():
+    shot = project.ProjectShot(id="S01", title="x", core="a scene")
+    assert shot.video_res is None
+
+
+def test_video_res_must_be_multiple_of_32():
+    with pytest.raises(ValueError):
+        project.ProjectShot(id="S01", title="x", core="a scene",
+                            video_res=(1000, 576))
+    shot = project.ProjectShot(id="S01", title="x", core="a scene",
+                               video_res=(1024, 576))
+    assert shot.video_res == (1024, 576)
+
+
+def test_shot_video_res_reaches_run_clip(run_env):
+    env = run_env
+    proj = project.Project(
+        name="fake", title="Fake",
+        shots=(project.ProjectShot(id="S01", title="x", core="a scene",
+                                   motion="walks", video_res=(1024, 576)),),
+    )
+    project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
+    assert env["clip_calls"][0]["video_res"] == (1024, 576)
+
+
 def test_seed_bump_offsets_derived_seed(run_env):
     env = run_env
     shot = project.ProjectShot(id="S01", title="x", core="a scene", motion="walks")

@@ -71,6 +71,10 @@ include = ["h3*"]
     "styles/no-figures-cyberpunk/style.toml",
     "styles/no-figures-cyberpunk/style.txt",
 ]
+"share/h3/styles/tang-palace" = [
+    "styles/tang-palace/style.toml",
+    "styles/tang-palace/style.txt",
+]
 
 [tool.setuptools]
 license-files = ["LICENSE"]

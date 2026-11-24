@@ -163,7 +163,7 @@ class ProjectShot(MediaSpec):
                 f"{self.expected_motion!r}，只能是 'still' / 'action'"
             )
         if self.video_res is not None:
-            for _value, _name in zip(self.video_res, ("宽", "高")):
+            for _value, _name in zip(self.video_res, ("宽", "高"), strict=True):
                 if int(_value) % 32:
                     raise ValueError(
                         f"镜 {self.id} 的 video_res 必须是 32 的倍数，"
