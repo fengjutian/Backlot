@@ -2,9 +2,9 @@
 
 只发 API 格式的 JSON，不依赖 UI 工作流。这带来三个好处：
 
-* **不加载提示词扩写模型**。上游工作流里的 ``TextGenerateV2`` 分支被整段跳过，
+* **不加载提示词扩写模型**。UI 工作流里的 ``TextGenerateV2`` 分支被整段跳过，
   省下 6.84 GiB 模型和一次额外加载。
-* **尺寸精确可控**。上游 UI 工作流把 width/height 接到「参考图缩放后」的尺寸上，
+* **尺寸精确可控**。UI 工作流把 width/height 接到「参考图缩放后」的尺寸上，
   纯文生图时会退化成 2048x2048。这里直接写常量，每个镜头多少像素一目了然。
 * **可校验**。构建出来的图会用 ``/object_info`` 逐字段核对键名，
   在提交前就把「键名写错」这类错误挡在本地。
@@ -146,7 +146,7 @@ IMAGE_SAMPLER = {
 #: ``steps`` 与 Turbo LoRA 是一对：8 步 LoRA 配 8 步，4 步 LoRA 配 4 步。
 #:
 #: ``shift_video`` / ``shift_audio``：官方模板**不接** ``MiniMaxH3SigmaShift``
-#: （基座权重自带采样配置），但上游社区权重的工作流接了且用的是节点默认值
+#: （基座权重自带采样配置），但早期社区权重的工作流接了且用的是节点默认值
 #: 12.0 / 3.0。留成可选项，由 ``build_video_graph(sigma_shift=...)`` 控制。
 #:
 #: ``attention``：``comfy kitchen attention`` 是 INT8 attention，显存省一半，

@@ -3,7 +3,7 @@
 这是整条流水线的**唯一事实来源**。生图、视频、合成三个阶段都从这里取参数，
 所以改一个 seed 或换一张参考图，只需要改这一处。
 
-时间轴严格对齐上游剧本：
+时间轴严格对齐剧本（见 ``docs/kongshan/00_剧本与视听设计_空山剑影.md``）：
 
     S01 0.0-2.5 | S02 2.5-5.0 | S03 5.0-6.5 | S04 6.5-8.5 | S05 8.5-10.0
     S06A 10.0-12.0 | S06B 12.0-13.0 | S07 13.0-15.0 | S08 15.0-17.5 | S09 17.5-20.0
@@ -104,7 +104,7 @@ ASSETS: tuple[Asset, ...] = (
         height=TURNAROUND_RES[1],
         seed=19710102,
         refs=("A1",),
-        note="核验鞋子与剑鞘形制。上游的『双鞘穿帮』正是靠四视图发现形制没定死。",
+        note="核验鞋子与剑鞘形制。『双鞘穿帮』正是靠四视图发现形制没定死。",
         prompt=(
             "Costume test photograph for a 1970s King Hu wuxia film: four full-body views of "
             "the exact same woman from {P1}, arranged left to right in a single horizontal "

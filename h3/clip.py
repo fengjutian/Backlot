@@ -26,7 +26,7 @@
 
 视频提示词是**三段式结构**（``integrated_multimodal_description`` /
 ``overall_soundscape`` / ``non_diegetic_music``），H3 Video 会把后两段当**结构化字段**
-解析——这正是原生音效的来源。上游工作流自己在 ``overall_soundscape`` 里就写了
+解析——这正是原生音效的来源。UI 工作流自己在 ``overall_soundscape`` 里就写了
 ``no music``，所以这里逐字沿用。
 
 **这和第 1 条铁律不矛盾**：那条说的是「H3-Image 的**场景描述**」，

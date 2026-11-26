@@ -8,15 +8,11 @@
 `work/` 是当天拍完的素材。名字只说「这里能拍戏」，不绑定题材——武侠、唐宫、黑色电影、
 赛博朋克在同一个片场里换景，不用为每个题材改一遍引擎。
 
-本仓库复刻自 [hiwise/comfyui](https://github.com/hiwise/comfyui/tree/main/minimax-h3%26h3-image) 的
-《空山剑影》工作流，并在其之上补齐了上游**没有公开**的部分：
-
-| 上游提供了 | 本仓库补齐 |
-| --- | --- |
-| 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`backlot` / `h3` 命令行） |
-| 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
-| 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 764 项自动回归测试 |
+**这个仓库的来历**：《空山剑影》是本流水线的第一个完整作品——20 秒武侠短片，
+从参考图一路跑到成片，过程中的每个坑都写进了 `docs/`。拍完这一部之后，把跟题材无关的
+部分（ComfyUI 图构建、会话守卫、OOM 降级、QA 闸门、成片装配）抽成引擎，题材蒸进
+`h3/projects/` 与 `styles/`，于是同一个片场接着拍了《大明宫词》《龙门客栈》
+《雨夜东京》《ONE HIT》。
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -99,8 +95,8 @@ backlot/
 │   ├── 11_项目实录_ONE_HIT.md       15s 造型手册：剧照当首帧 / 160BPM 卡点 / 排版层 / 12 条教训
 │   ├── 12_ONE_HIT_提示词全表.md      生成的提示词全表（剧照 + 三段式视频提示词）
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
-│   └── upstream/                    上游原始文档（剧本与视听设计、提示词全表）
-├── workflows/                      上游 3 份 ComfyUI UI 工作流（可直接拖进浏览器）
+│   └── kongshan/                    《空山剑影》剧作资料（剧本与视听设计、提示词全表）
+├── workflows/                      3 份 ComfyUI UI 工作流（可直接拖进浏览器）
 ├── h3/                             流水线工具（纯标准库，零第三方依赖）
 │   ├── config.py                   路径与模型注册表（含精确字节数 / sha256）
 │   ├── prompts.py                  风格底座与提示词拼装
@@ -177,7 +173,7 @@ backlot/
 
 **核心原则**：别让视频模型凭空猜主角和背景长什么样，全部交给前面的参考图锁死。
 参考图分配是全流程最省时间的杠杆——极远景不挂图、单人镜只挂 A1、群战才挂双图，
-上游实测这一项就省下约 6 分钟。
+实测这一项就省下约 6 分钟。
 
 ### 旁路入口：`h3 clip` —— 给一句提示词就出视频
 
@@ -367,11 +363,11 @@ python -m h3 clip "雨夜街头，风衣男人点烟" --style noir-1940s --dry-r
 ## 关键设计决策
 
 **关掉提示词扩写（PE）分支。**
-上游 UI 工作流里 `TextGenerateV2` 会额外加载 `qwen3.5_9b_w4a8_gptq`（6.84 GiB）。
+UI 工作流里 `TextGenerateV2` 会额外加载 `qwen3.5_9b_w4a8_gptq`（6.84 GiB）。
 本仓库直接提供提示词成稿，整条 PE 分支不进 API 图，省下磁盘、显存和一次加载。
 
 **手写 API 图，不做 UI→API 转换。**
-上游的 UI 工作流混着 PE 分支、`ImageCompare` 调试节点和一个 Taxi 示例图。
+UI 工作流混着 PE 分支、`ImageCompare` 调试节点和一个 Taxi 示例图。
 手写 API 图更可控，而且每个输入键名都能对着 ComfyUI v0.45.0 源码逐个核对
 （`images.image_1` 带点号、`shift_video` 不叫 `shift`、`RandomNoise` 用 `noise_seed`——
 这几个键名写错一个，ComfyUI 就会直接拒绝整张图）。
@@ -419,8 +415,8 @@ python -m h3 clip "雨夜街头，风衣男人点烟" --style noir-1940s --dry-r
 | [09 龙门客栈项目复盘](docs/09_龙门客栈项目复盘.md) | 12 镜复盘：身份锚定 / 接力 / 动作 / QA / 交付经验 |
 | [10 项目实录 · 雨夜东京](docs/10_项目实录_雨夜东京.md) | 20s 飙车实录：新建风格包 / 双锚点（人+车）/ 73 帧上限与 480 帧 EDL / 限幅混音 / 踩坑 |
 | [styles/README](styles/README.md) | 风格包编写指南（模板、字段、音效、视频头部） |
-| [upstream/00 剧本与视听设计](docs/upstream/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
-| [upstream/01 人物与分镜提示词全表](docs/upstream/01_人物与分镜提示词全表.md) | 上游原始提示词表 |
+| [kongshan/00 剧本与视听设计](docs/kongshan/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
+| [kongshan/01 人物与分镜提示词全表](docs/kongshan/01_人物与分镜提示词全表.md) | 《空山剑影》人物与分镜提示词表 |
 
 ### 浏览器输入页：`h3 web` —— FastAPI
 
@@ -509,13 +505,12 @@ API 图键名与非法参数拦截、ffmpeg 命令拼装、画幅裁切与音频
 
 ---
 
-## 许可与来源
+## 许可
 
-- 文档与工作流改编自 [hiwise/comfyui](https://github.com/hiwise/comfyui) 的 `minimax-h3&h3-image` 资料包。
 - 模型全部来自 [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)、
   [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image)，
   同一批文件在 [ModelScope](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) 有镜像（国内走这个，快两个数量级）。
-- 上游工作流原本用的社区 4 步蒸馏权重
+- 社区 4 步蒸馏权重
   [berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8](https://huggingface.co/berryber09/MiniMax-H3-FastH3-VSA-4step-pruned-w4a8)
   因为没有 ModelScope 镜像、实测只有 0.03–0.34 MB/s，本仓库改走官方
   「主模型 + Turbo LoRA」路线（见 [docs/01 §3.4](docs/01_部署指南.md)）。
