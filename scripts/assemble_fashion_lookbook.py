@@ -237,6 +237,10 @@ def keyed_subject(asset_id: str) -> Image.Image:
         if drop:
             subject = subject & ~np.isin(labels, list(drop))
     alpha = subject.astype(np.float32)
+    # 只留画面中央这条竖带：剧照边缘的灯架/柔光箱会被当成「人物的一部分」抠进来
+    keep_lo, keep_hi = int(rgb.shape[1] * 0.29), int(rgb.shape[1] * 0.71)
+    alpha[:, :keep_lo] = 0.0
+    alpha[:, keep_hi:] = 0.0
     alpha = ndimage.gaussian_filter(alpha, 1.1)
     alpha = np.clip(alpha, 0.0, 1.0)
     out = img.convert("RGBA")
@@ -665,7 +669,13 @@ def compose_frame(seg: Seg, i: int, n: int, index: int,
 
     # ---- S01：白纸海报 + 抠像人物 ----
     assert subject is not None
-    s = 1.17 + 0.02 * t
+    # 按 alpha 的包围盒定位，而不是按图片尺寸：剧照是 1024 还是 1536 都不会跑版
+    alpha_full = subject.getchannel("A")
+    bb = alpha_full.getbbox()
+    if bb is None:
+        bb = (0, 0, subject.width, subject.height)
+    subj_h = max(1, bb[3] - bb[1])
+    s = (0.60 * H) / subj_h
     pw, ph = int(subject.width * s), int(subject.height * s)
     person = subject.resize((pw, ph), Image.Resampling.LANCZOS)
     alpha = person.getchannel("A")
@@ -677,14 +687,14 @@ def compose_frame(seg: Seg, i: int, n: int, index: int,
     person = Image.fromarray(prgb).convert("RGBA")
     person.putalpha(alpha)
 
+    px = int(W / 2 - ((bb[0] + bb[2]) / 2.0) * s)
+    py = int((H - 74) - bb[3] * s)
+
     canvas = Image.new("RGBA", (W, H), PAPER)
     canvas.alpha_composite(layout_segment(seg, i, n, "behind"))
 
-    px, py = int(W / 2 - pw / 2), int(H - 74 - ph)
-    # 1) 不画假影：抠像后她是「贴纸」压在白纸上的，硬加一团椭圆影反而假
-
-    # 2) 白色描边：黑字在她身后时，纯黑衣服会和字糊成一片，这一圈把她「剪」出来
-    outline_px = max(2, int(round(pw / 420)))
+    # 白色描边：黑字在身后时，纯黑衣服会和字糊成一片，这一圈把她「剪」出来
+    outline_px = 2
     grown = alpha.filter(ImageFilter.MaxFilter(outline_px * 2 + 1))
     outline = Image.new("RGBA", person.size, PAPER[:3] + (0,))
     outline.putalpha(grown)

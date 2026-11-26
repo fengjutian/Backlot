@@ -44,6 +44,22 @@ def test_packages_are_discovered_not_hand_listed():
     assert tool["license-files"] == ["LICENSE"]
 
 
+def test_both_entry_points_share_one_main():
+    """`backlot` 是产品名，`h3` 是兼容别名——两个 console script 必须同源。
+
+    拆成两个实现是这类改名里最容易埋的雷：`backlot` 能用、旧脚本悄悄坏掉。
+    """
+    scripts = _pyproject()["project"]["scripts"]
+    assert scripts["backlot"] == "h3.cli:main"
+    assert scripts["h3"] == "h3.cli:main"
+
+
+def test_ci_smokes_both_entry_points():
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "backlot.exe --version" in workflow
+    assert "h3.exe --version" in workflow
+
+
 def test_pytest_timeout_is_configured():
     """ffmpeg 子进程卡住时，CI 不该跟着挂死。"""
     ini = _pyproject()["tool"]["pytest"]["ini_options"]

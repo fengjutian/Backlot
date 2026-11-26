@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from h3 import cli, clip as clip_mod, graphs, prompts
+from h3 import __version__, cli, cli_parser, clip as clip_mod, graphs, prompts
 from h3.config import GIB, MODELS, MODEL_BY_KEY, TOTAL_MODEL_BYTES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -270,7 +270,29 @@ def test_version_flag():
         encoding="utf-8", errors="replace", timeout=120,
     )
     assert proc.returncode == 0
-    assert proc.stdout.strip() == "h3 1.0.0"
+    assert proc.stdout.strip() == f"h3 {__version__}"
+
+
+def test_prog_follows_entry_point():
+    """两个 console script 共用一个入口：显示的名字跟着敲的命令走。
+
+    `python -m h3` 拿不到脚本名（argv[0] 是 `__main__.py`），一律退回 `h3`，
+    这样 10 篇文档里 `usage: h3 ...` 的截图不用重拍。
+    """
+    assert cli_parser._prog_name(r"C:\ComfyUI\venv\Scripts\backlot.exe") == "backlot"
+    assert cli_parser._prog_name("/usr/local/bin/backlot") == "backlot"
+    assert cli_parser._prog_name(r"C:\ComfyUI\venv\Scripts\h3.exe") == "h3"
+    assert cli_parser._prog_name("__main__.py") == "h3"
+    assert cli_parser._prog_name("") == "h3"
+
+
+def test_backlot_parser_reports_its_own_name(capsys):
+    parser = cli.build_parser(prog="backlot")
+    assert parser.prog == "backlot"
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"backlot {__version__}"
 
 
 # --------------------------------------------------------------------------

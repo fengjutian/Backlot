@@ -74,3 +74,7 @@ jobs:
           .\.smoke-venv\Scripts\h3.exe --version
           .\.smoke-venv\Scripts\h3.exe plan > $null
           if ($LASTEXITCODE -ne 0) { throw "h3 plan 在干净 venv 里失败了" }
+          # 产品名入口：和 h3 是同一个 command，但 --version 要报自己的名字。
+          .\.smoke-venv\Scripts\backlot.exe --version
+          .\.smoke-venv\Scripts\backlot.exe plan > $null
+          if ($LASTEXITCODE -ne 0) { throw "backlot plan 在干净 venv 里失败了" }
