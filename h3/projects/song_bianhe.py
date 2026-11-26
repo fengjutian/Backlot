@@ -147,19 +147,21 @@ ASSETS = (
     ),
     Asset(
         id="P4",
-        title="荷塘柳岸 · 空镜",
+        title="荷塘柳岸 · 航拍全景",
         width=1024,
         height=576,
         seed=1104,
         style="song-bianhe",
+        refs=("P3",),
         prompt=(
-            "Wide establishing view of a Northern Song lotus pond and willow bank "
-            "at Bianjing in early summer, dense round lotus leaves and tall pale "
-            "pink blossoms, weeping willows trailing over the dark green water, a "
-            "weathered wooden bridge at frame right, a distant stone arch bridge "
-            "and tiled market roofs along the Bianhe river in soft haze, quiet "
-            "water, overcast morning light, muted celadon and tea-brown palette, "
-            "35mm lens, panoramic composition with generous negative space"
+            "Very wide high aerial view of the same lotus pond, weathered wooden "
+            "bridge and distant stone arch bridge from {P1}, seen from far above, "
+            "the two women in moon-white and pale celadon standing small at the "
+            "bridge railing, dense lotus leaves and pale pink blossoms across the "
+            "water, weeping willows along the banks, low tiled market roofs and a "
+            "slow river in soft haze, early summer overcast morning, muted celadon "
+            "and tea-brown palette, 35mm lens, Song painting panorama with "
+            "generous negative space"
         ),
     ),
     Asset(
@@ -177,6 +179,23 @@ ASSETS = (
             "along the stone embankment, soft overcast morning light, muted "
             "celadon, ochre and tea-brown palette, fine haze, 35mm lens, panoramic "
             "composition busy with small figures but calm in tone"
+        ),
+    ),
+    Asset(
+        id="P6",
+        title="月 · 桥上特写（对切锚点）",
+        width=1024,
+        height=576,
+        seed=1106,
+        style="song-bianhe",
+        refs=("P3",),
+        prompt=(
+            "Close-up portrait of Yue, the woman on the left in the moon-white "
+            "ruqun from {P1}, from the chest up on the wooden bridge, soft "
+            "overcast morning light on her oval face, calm almond eyes, a single "
+            "pale jade hairpin in her low chignon, the lotus pond and willow "
+            "branches blurred behind her, shallow depth of field, 85mm portrait "
+            "lens"
         ),
     ),
 )
@@ -284,7 +303,7 @@ SHOTS = (
         height=FRAME_RES[1],
         video_res=FRAME_RES,
         seed=1204,
-        refs=("P1",),
+        refs=("P6",),
         characters=("yue",),
         core=(
             "Low close shot skimming just above the surface of the lotus pond, the "
@@ -408,7 +427,7 @@ SHOTS = (
         height=FRAME_RES[1],
         video_res=FRAME_RES,
         seed=1208,
-        refs=("P1",),
+        refs=("P6",),
         characters=("yue",),
         core=(
             "Medium close tracking shot of Yue walking beside Qing through the "
@@ -481,7 +500,7 @@ PROJECT = Project(
     name="song-bianhe",
     title="汴河荷风 · 双姝闲游",
     style="song-bianhe",
-    asset_refs=("P1", "P2", "P3", "P4", "P5"),
+    asset_refs=("P1", "P2", "P3", "P4", "P5", "P6"),
     assets=ASSETS,
     characters=CHARACTERS,
     shots=SHOTS,

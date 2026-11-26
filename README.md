@@ -34,6 +34,37 @@
 
 ---
 
+## 案例：四部成片
+
+同一个片场，换了四次景。四部片子全部在**一张 RTX 4060 8GB** 上本地跑完，
+换题材只换 `styles/` 的底座和 `h3/projects/` 的剧本——图构建、会话守卫、OOM 降级、
+QA 闸门、成片装配一行没动。
+
+| 《空山剑影》 | 《大明宫词》 |
+| :---: | :---: |
+| <img src="docs/cases/kongshan.jpg" width="400" alt="《空山剑影》十镜缩略图：雾竹林、斗笠女侠、竹桥收尾"> | <img src="docs/cases/tang-palace.jpg" width="400" alt="《大明宫词》新婚夜海报帧：烛光下的太平与薛绍侧脸"> |
+| **20.000s · 1204×512 · 2.35:1 · 10 镜**<br>武侠 · 雾竹林里的空镜与对决 · -20.23 LUFS | **15.000s · 2560×1440 · 16:9 · 8 镜**<br>唐宫 · 新婚夜对手戏，原生中文对白 · -18.32 LUFS |
+
+| 《雨夜东京》 | 《ONE HIT》 |
+| :---: | :---: |
+| <img src="docs/cases/tokyo-rain.jpg" width="400" alt="《雨夜东京》海报帧：雨夜霓虹街道上的追车"> | <img src="docs/cases/one-hit.jpg" width="400" alt="《ONE HIT》海报帧：黑衣人物压在大字排版上"> |
+| **20.000s · 1920×1080 · 16:9 · 8 镜**<br>追车 · 冷蓝霓虹 + 引擎与胎噪同期声 · -16.21 LUFS | **15.000s · 1920×1080 · 16:9 · 9 段**<br>造型手册 · 160 BPM 卡点 + 逐帧排版 · -16.02 LUFS |
+
+| 作品 | 时长 | 画幅 | 声音 | 规模 | 成片 / 记录 |
+| --- | --- | --- | --- | --- | --- |
+| 《空山剑影》 | 20.000s | 1204×512 · 2.35:1 | -20.23 LUFS / -3.73 dBTP | 5 资产 + 10 分镜 + 10 视频 | `work/film/空山剑影.mp4` · [提示词全表](docs/03_创作方案与提示词全表.md) · [剧作资料](docs/kongshan/00_剧本与视听设计_空山剑影.md) |
+| 《大明宫词》 | 15.000s | 2560×1440 · 16:9 | -18.32 LUFS / -1.51 dBTP | 2 定妆 + 8 分镜 + 8 视频 | `work/film/大明宫词_新婚夜_15s_2K.mp4` · [项目实录](docs/08_项目实录_大明宫词.md) |
+| 《雨夜东京》 | 20.000s | 1920×1080 · 16:9 | -16.21 LUFS / -1.51 dBTP | 2 锚点 + 8 分镜 + 8 视频 | `work/film/雨夜东京_飙车追逐_20s_1080p.mp4` · [项目实录](docs/10_项目实录_雨夜东京.md) |
+| 《ONE HIT》 | 15.000s | 1920×1080 · 16:9 | -16.02 LUFS / -4.18 dBTP | 10 剧照 + 9 视频 | [videos/ONE_HIT/ONE_HIT_SS26_15s_1080p.mp4](videos/ONE_HIT/ONE_HIT_SS26_15s_1080p.mp4) · [项目实录](docs/11_项目实录_ONE_HIT.md) · [提示词全表](docs/12_ONE_HIT_提示词全表.md) |
+
+> **成片 mp4 不进仓库**——`work/` 整个目录在 `.gitignore` 里（几 GB 中间产物，
+> 跑一遍就重建）。所以前三部的成片写的是本机交付目录 `work/film/` 里的文件名；
+> 《ONE HIT》另有一份副本随仓库提交在 `videos/ONE_HIT/`，GitHub 上点开就能播。
+> 海报帧同样只存压过的版本：来历和重新生成见
+> [docs/cases/README](docs/cases/README.md) 与 `scripts/make_case_thumbnails.py`。
+
+---
+
 ## 快速开始
 
 > **命令名**：装包（`pip install -e .`）之后是 `backlot`，例如 `backlot gen assets`；
@@ -95,7 +126,9 @@ backlot/
 │   ├── 11_项目实录_ONE_HIT.md       15s 造型手册：剧照当首帧 / 160BPM 卡点 / 排版层 / 12 条教训
 │   ├── 12_ONE_HIT_提示词全表.md      生成的提示词全表（剧照 + 三段式视频提示词）
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
+│   ├── cases/                      「案例」区的海报帧缩略图（压过的 JPEG，原图在 work/film/）
 │   └── kongshan/                    《空山剑影》剧作资料（剧本与视听设计、提示词全表）
+├── videos/                         成片副本（目前有《ONE HIT》1080p，可直接播放）
 ├── workflows/                      3 份 ComfyUI UI 工作流（可直接拖进浏览器）
 ├── h3/                             流水线工具（纯标准库，零第三方依赖）
 │   ├── config.py                   路径与模型注册表（含精确字节数 / sha256）
@@ -147,7 +180,7 @@ backlot/
 │   ├── fashion_lookbook_audio.py   《ONE HIT》160 BPM 配乐合成
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          764 项 pytest 回归测试
+└── tests/                          775 项 pytest 回归测试
 ```
 
 ---
@@ -472,7 +505,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 764 项测试
+python -m pytest tests -q      # 775 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 backlot/h3 --version）
