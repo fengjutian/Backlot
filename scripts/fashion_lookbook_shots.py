@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="只跑这些镜（逗号分隔，如 S02,S05）")
     parser.add_argument("--force", action="store_true", help="已有视频也重跑")
     parser.add_argument("--dry-run", action="store_true", help="只打印提示词，不提交")
+    parser.add_argument("--video-res", default="", help="覆盖视频分辨率，如 1280x736")
     parser.add_argument("--comfy-root", default=None)
     parser.add_argument("--server", default=None)
     args = parser.parse_args(argv)
@@ -71,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
 
     project = project_mod.load_project(NAME)
     style = prompts.resolve_style_pack(project.style)
+    override_res = None
+    if args.video_res:
+        w_str, h_str = args.video_res.lower().split("x")
+        override_res = (int(w_str), int(h_str))
     only = {x.strip().upper() for x in args.only.split(",") if x.strip()}
 
     shots = [s for s in project.shots if s.id not in STILL_ONLY]
@@ -106,6 +111,12 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copyfile(plate, dest)
 
         core = project_mod.shot_core(project, shot)
+        # 首帧就是剧照，没有参考图可编号：把 {P1} 换成「首帧里的人」，
+        # 否则模型会把 {P1} 当成要画进画面的文字。
+        core = (core.replace("the same woman from {P1}", "the same woman as the first frame")
+                    .replace("from {P1}", "from the first frame")
+                    .replace("in {P1}", "in the first frame")
+                    .replace("{P1}", "the first frame"))
         print(f"\n[{index}/{len(shots)}] {shot.id} {shot.title}"
               f"（{shot.frames} 帧 / {shot.duration:.3f}s，首帧 {plate.name}）")
         result = clip_mod.run_clip(
@@ -114,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             core=core,
             name=clip_name(shot.id),
             frames=shot.frames,
-            video_res=shot.video_res,
+            video_res=override_res or shot.video_res,
             motion=shot.motion,
             soundscape=shot.sound,
             style=style,

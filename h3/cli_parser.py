@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 from typing import Any, Callable, Mapping
 
 from . import __version__
@@ -115,13 +117,40 @@ def _add_global_options(parser: argparse.ArgumentParser, *, suppress: bool) -> N
     )
 
 
-def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
+#: 产品名：装包后的主命令。
+PROG_NAME = "backlot"
+#: 兼容名：``python -m h3`` 和旧脚本用它，两者是同一个入口。
+LEGACY_PROG_NAME = "h3"
+
+
+def _prog_name(executable: str | None = None) -> str:
+    """按「用户敲的是哪个命令」决定 usage / ``--version`` 显示什么。
+
+    ``backlot`` 与 ``h3`` 是同一入口的两个 console script，显示哪一个
+    取决于 ``sys.argv[0]``。拿不到脚本名时（``python -m h3``、直接调
+    ``build_parser()``）一律显示 ``h3``，旧文档里的 ``usage: h3 ...``
+    就仍然对得上。
+    """
+    raw = executable if executable is not None else (sys.argv[0] or "")
+    name = os.path.basename(raw)
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    return PROG_NAME if name == PROG_NAME else LEGACY_PROG_NAME
+
+
+def build_parser(
+    commands: Mapping[str, Callable],
+    *,
+    prog: str | None = None,
+) -> argparse.ArgumentParser:
+    """构造解析器；``prog`` 缺省时按入口脚本名推断（见 :func:`_prog_name`）。"""
+    prog = prog or _prog_name()
     parser = argparse.ArgumentParser(
-        prog="h3",
-        description="MiniMax H3 / H3-Image 短片自动化流水线",
+        prog=prog,
+        description="片场 Backlot · MiniMax H3 / H3-Image 本地短片流水线",
     )
     parser.add_argument(
-        "--version", action="version", version=f"h3 {__version__}",
+        "--version", action="version", version=f"{prog} {__version__}",
         help="打印版本号后退出",
     )
     _add_global_options(parser, suppress=False)

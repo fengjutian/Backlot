@@ -74,6 +74,11 @@ CHARACTERS = (
     Character(id="yuna-blue", look=YUNA_BLUE_LOOK, anchor="Y0"),
 )
 
+#: 视频里的相机必须锁死。1280×736 上模型很爱自己加一个推镜（一镜 1.6 秒能从
+#: 全身推到胸上），全片就变成「九个随机推镜」；相机运动交回后期，模型只演人。
+LOCK = ("the camera is locked off on a heavy tripod at a fixed distance and the "
+        "framing stays exactly as it is, ")
+
 #: 白棚的描述逐字复用：开场、造型 01、造型 04、收尾是同一个棚，
 #: 只是灯光和排版不一样。
 WHITE_STUDIO = (
@@ -115,22 +120,22 @@ ASSETS = (
     Asset(
         id="Y1",
         title="开场 · 白棚全身体态",
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
+        width=HI_RES[0],
+        height=HI_RES[1],
         seed=2602,
         style="y2k-editorial",
         refs=("Y0",),
         prompt=(
-            "Full-length fashion photograph, the same woman from {P1}, standing "
-            "naturally in the centre of a pure white infinity cove with a smooth "
-            "curved floor and wall, her weight on her left leg, arms relaxed at "
-            "her sides, chin level, looking straight into the camera, wearing a "
-            "minimal black ribbed tank top tucked into high-waisted black "
-            "tailored trousers with a thin black belt and pointed black boots, "
-            "glossy jet-black hair worn loose and straight behind her shoulders, "
-            "bright shadowless white light filling the whole studio, an empty "
-            "white frame around her, one soft small pool of shadow directly under "
-            "her feet, 50mm lens, sharp from head to toe, fine grain"
+            "Full-length fashion photograph, the same woman from {P1}, standing in "
+            "the centre of the frame with her weight on her right leg and her left "
+            "knee slightly bent, her left hand slipped into the pocket of "
+            "high-waisted black tailored trousers, her right arm relaxed at her "
+            "side, her shoulders dropped, her chin lifted a little and turned "
+            "slightly toward frame left, a calm confident gaze into the camera, a "
+            "minimal black ribbed tank top, pointed black boots, glossy jet-black "
+            "hair loose with a soft side part, a pure white infinity cove, "
+            "shadowless white light filling the studio, one small soft shadow under "
+            "her boots, 50mm lens, sharp from head to toe, fine grain"
         ),
     ),
     Asset(
@@ -343,6 +348,7 @@ SHOTS = (
             "lens at f/2, fine grain"
         ),
         motion=(
+            LOCK +
             "she turns her head the last few degrees toward the lens, her hair "
             "settling with the turn, her eyes lock on the camera and stay there, a "
             "slow calm breath lifts her shoulders"
@@ -371,8 +377,9 @@ SHOTS = (
             "cyclorama, hard key light from frame right, 80mm lens"
         ),
         motion=(
+            LOCK +
             "her weight shifts onto one hip, her chin turns a few degrees, the "
-            "wool of the blazer settles, one hand stays in the pocket"
+            "wool of the blazer settles, her hand stays in the pocket"
         ),
         sound=(
             "heavy wool shifting, a single heel settling on a hard studio floor"
@@ -396,6 +403,7 @@ SHOTS = (
             "seamless backdrop, one hard beauty dish from frame left, 80mm lens"
         ),
         motion=(
+            LOCK +
             "she steps forward once, the vinyl coat catching the light and swinging "
             "with the step, her hair moving with her, then she settles and holds "
             "the lens"
@@ -423,6 +431,7 @@ SHOTS = (
             "70mm lens"
         ),
         motion=(
+            LOCK +
             "she carries the half turn through, her long hair swinging out and "
             "settling across her shoulder, the knit dress twisting with her waist, "
             "then she stops with her eyes on the lens"
@@ -452,8 +461,9 @@ SHOTS = (
             "35mm lens"
         ),
         motion=(
-            "she leans in a little closer to the low lens, her smile widening, the "
-            "ponytail swinging forward over her shoulder and back"
+            LOCK +
+            "she tips her chin up with a wider smile, her ponytail swinging forward "
+            "over one shoulder and back"
         ),
         sound=(
             "the creak of a leather sleeve, a soft breath, a scuff of a sneaker on "
@@ -481,6 +491,7 @@ SHOTS = (
             "50mm lens"
         ),
         motion=(
+            LOCK +
             "she holds the crouch and shifts her weight forward onto the raised "
             "knee, her chin lifting, the tulle settling around her boots"
         ),
@@ -508,6 +519,7 @@ SHOTS = (
             "from frame right, 70mm lens"
         ),
         motion=(
+            LOCK +
             "she rises the last few centimetres into a full stand, her shoulders "
             "setting back, the blue hair falling into place behind her shoulders, "
             "the pleated skirt settling"
@@ -535,6 +547,7 @@ SHOTS = (
             "hard key light from frame left, 50mm lens"
         ),
         motion=(
+            LOCK +
             "she keeps walking toward the lens, two firm steps, the wide trousers "
             "swinging, one hand tugging the jacket straight, her eyes locked on the "
             "camera"
@@ -563,8 +576,9 @@ SHOTS = (
             "strip light from frame right, 85mm lens"
         ),
         motion=(
-            "her arms stay crossed, her shoulders settle, a slow breath, her eyes "
-            "hold the lens, steady and unblinking"
+            LOCK +
+            "her arms stay crossed, her shoulders settle with a slow breath, her "
+            "eyes hold the lens, steady and unblinking"
         ),
         expected_motion="still",
         sound=(

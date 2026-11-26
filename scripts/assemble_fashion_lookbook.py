@@ -61,7 +61,11 @@ h3_console.configure_stdio()
 FPS = 24
 TOTAL_FRAMES = 360          # 15.000s
 SEG_FRAMES = 36             # 1.5s
-SRC_W, SRC_H = 1024, 576
+#: 素材是 1280×736（H3 在 8GB 卡上能稳定跑的上限档），裁掉上下各 8px 得 16:9 的 1280×720，
+#: 再 1.5× 上采样到 1080p。之前用 1024×576 是 1.875×，细节全在放大里糊掉了。
+SRC_RAW_W, SRC_RAW_H = 1280, 736
+SRC_W, SRC_H = 1280, 720
+SRC_CROP_Y = (SRC_RAW_H - SRC_H) // 2
 W, H = 1920, 1080
 
 CLIP_DIR = ROOT / "work" / "clip"
@@ -127,21 +131,21 @@ SEGMENTS: tuple[Seg, ...] = (
     Seg("S02", "clip", "oh-S02", "FACE", "00", "BEAUTY / 85MM", "grey",
         "grey", 2, (1.0, 1.075), (0.53, 0.42), "THE MUSE"),
     Seg("S03", "clip", "oh-S03", "NOIR", "01", "LOOK 01 / TAILORED", "paper",
-        "paper", 2, (1.02, 1.07), (0.5, 0.44), "SHARP SHOULDER"),
+        "paper", 2, (1.0, 1.06), (0.5, 0.44), "SHARP SHOULDER"),
     Seg("S04", "clip", "oh-S04", "RED", "02", "LOOK 02 / VINYL", "ink",
         "ink", 2, (1.0, 1.055), (0.5, 0.46), "ONE STEP"),
     Seg("S05", "clip", "oh-S05", "TURN", "03", "LOOK 03 / KNIT", "red",
         "red", 3, (1.07, 1.0), (0.5, 0.46), "HALF TURN"),
     Seg("S06", "clip", "oh-S06", "SPORT", "04", "LOOK 04 / COURT", "paper",
-        "sport", 2, (1.0, 1.05), (0.5, 0.5), "LEAN IN"),
+        "sport", 2, (1.0, 1.05), (0.5, 0.30), "LEAN IN"),
     Seg("S07", "clip", "oh-S07", "LOW", "05", "LOOK 05 / LEATHER", "grey",
         "grey", 2, (1.0, 1.145), (0.5, 0.55), "CROUCH"),
     Seg("S08", "clip", "oh-S08", "ACID", "06", "LOOK 06 / UNIFORM", "paper",
-        "acid", 2, (1.13, 1.0), (0.5, 0.5), "BUTTER & COBALT"),
+        "acid", 2, (1.13, 1.0), (0.5, 0.26), "BUTTER & COBALT"),
     Seg("S09", "clip", "oh-S09", "SUIT", "07", "LOOK 07 / BESPOKE", "red",
-        "red", 2, (1.0, 1.06), (0.5, 0.5), "WALK IN"),
+        "red", 2, (1.0, 1.05), (0.5, 0.30), "WALK IN"),
     Seg("S10", "clip", "oh-S10", "ONE HIT", "08", "MAIN VISUAL", "paper",
-        "final", 2, (1.01, 1.045), (0.5, 0.46), "SS26"),
+        "final", 2, (1.0, 1.02), (0.5, 0.30), "SS26"),
 )
 
 
@@ -158,23 +162,30 @@ def ffmpeg() -> str:
 
 
 def read_clip_frames(name: str, in_frame: int, count: int) -> list[np.ndarray]:
-    """按入点抽 ``count`` 帧，返回 RGB uint8 数组（SRC_W×SRC_H）。"""
+    """解码整段素材，从 ``in_frame`` 起取 ``count`` 帧（RGB uint8，SRC_W×SRC_H）。
+
+    不去用 ``-ss`` 定位：一段只有 39 帧，整段解出来再切更稳，也免得
+    入点落在关键帧之间时少给一帧。
+    """
     path = CLIP_DIR / f"{name}.mp4"
     if not path.is_file():
         raise SystemExit(f"缺素材：{path}（先跑 scripts/fashion_lookbook_shots.py）")
-    start = in_frame / FPS
     cmd = [
         ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
-        "-ss", f"{start:.4f}", "-i", str(path),
-        "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
     ]
     out = subprocess.run(cmd, capture_output=True, check=True).stdout
-    frame_bytes = SRC_W * SRC_H * 3
+    frame_bytes = SRC_RAW_W * SRC_RAW_H * 3
     got = len(out) // frame_bytes
-    if got < count:
-        raise SystemExit(f"{name} 只解出 {got}/{count} 帧（入点太靠后？）")
+    if got < in_frame + count:
+        raise SystemExit(
+            f"{name} 只有 {got} 帧，取不到 {in_frame}+{count}（改小入点或重出素材）"
+        )
     arr = np.frombuffer(out[: got * frame_bytes], dtype=np.uint8)
-    return list(arr.reshape(got, SRC_H, SRC_W, 3)[:count])
+    frames = arr.reshape(got, SRC_RAW_H, SRC_RAW_W, 3)[
+        :, SRC_CROP_Y:SRC_CROP_Y + SRC_H
+    ]
+    return list(frames[in_frame:in_frame + count])
 
 
 @lru_cache(maxsize=4)
@@ -260,6 +271,8 @@ GRADES: dict[str, tuple] = {
     "sport": (1.09, 0.014, 0.99, (1.01, 1.0, 1.0), 0.92),
     "acid": (1.05, 0.012, 1.0, (1.0, 1.0, 1.0), 1.08),
     "final": (1.21, 0.010, 0.95, (1.0, 1.0, 1.0), 0.0),
+    #: 开场抠像人物单独一套：贴纸要有「实体感」，比背景版式更硬一点
+    "poster": (1.26, 0.004, 0.94, (1.0, 1.0, 1.0), 0.0),
 }
 
 
@@ -301,7 +314,7 @@ def grade_frame(rgb: np.ndarray, preset: str, grain: float = 3.0,
     return out
 
 
-def halation(rgb: np.ndarray, amount: float = 0.15) -> np.ndarray:
+def halation(rgb: np.ndarray, amount: float = 0.10) -> np.ndarray:
     """高光溢出：亮部模糊后 screen 叠回去，胶片味的来源。"""
     small = Image.fromarray(rgb).resize(
         (rgb.shape[1] // 2, rgb.shape[0] // 2), Image.Resampling.BILINEAR
@@ -326,6 +339,8 @@ def camera(rgb: np.ndarray, zoom: float, anchor: tuple[float, float]) -> np.ndar
     cy = float(np.clip(anchor[1] * SRC_H, ch / 2, SRC_H - ch / 2))
     box = (cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)
     img = Image.fromarray(rgb).resize((W, H), Image.Resampling.LANCZOS, box=box)
+    # 1.5× 上采样之后补一点点锐化：只作用于**画面**，不碰排版层
+    img = img.filter(ImageFilter.UnsharpMask(radius=1.1, percent=52, threshold=2))
     return np.asarray(img, dtype=np.uint8)
 
 
@@ -543,19 +558,23 @@ def layout_segment(seg: Seg, i: int, n: int, layer: str) -> Image.Image:
         size = min(size, fit_size(seg.big, F_BLACK, 1300, -0.04, size)[0])
         block = text_block(seg.big, F_BLACK, size, ink, tracking=-0.028 * size)
         if shot == "S05":
-            block = text_block(seg.big, F_BLACK, size, RED, tracking=-0.028 * size,
-                               stroke=3, stroke_fill=INK)
+            # 红白两色的背景上，红字会糊；白字压黑边在两边都立得住
+            block = text_block(seg.big, F_BLACK, size, (252, 250, 246, 255),
+                               tracking=-0.028 * size, stroke=4, stroke_fill=INK)
         elif shot == "S08":
             block = text_block(seg.big, F_BLACK, size, YELLOW,
                                tracking=-0.028 * size, stroke=4, stroke_fill=INK)
         slide = ease_out(min(1.0, i / 6))
         cx = block.width / 2 + 34 - (1.0 - slide) * 300
-        paste_scaled(img, block, (cx, H - 108), 1.0, alpha=0.96)
+        # 按**基线**贴：paste_scaled 是按中心贴的，直接给 H-108 会把字底裁掉
+        baseline = H - 104
+        cy = baseline - block.height / 2 + 0.32 * size
+        paste_scaled(img, block, (cx, cy), 1.0, alpha=0.96)
 
         num_size = {"S03": 290, "S04": 310, "S05": 290, "S06": 270,
                     "S07": 270, "S08": 290, "S09": 290}.get(shot, 270)
-        outline_number(img, d, seg.index, (W - 208, 246), num_size, ink,
-                       stroke_alpha=150)
+        outline_number(img, d, seg.index, (W - 246, 250), num_size, ink,
+                       stroke_alpha=178)
 
     # ---- 左上：小标 + 红条（S01 的标题在后面的版式层里，这里不重复） ----
     if shot != "S01":
@@ -564,9 +583,13 @@ def layout_segment(seg: Seg, i: int, n: int, layer: str) -> Image.Image:
         d.rectangle([86, 144, 86 + 80 * ease_out(min(1.0, i / 5)), 147], fill=accent)
         micro(d, "ISO 400 / 85MM", (86, 186), ink, 17, 2.6, alpha=165)
 
-    # ---- 顶中：帧号 ----
-    micro(d, f"FRAME {i + 1:02d}/{n:02d}", (W / 2, 98), ink, 17, 3.0,
-          align="center", alpha=150)
+    # ---- 帧号：S01 在顶部居中（那里是白的），其余挪到右上角 ----
+    if shot == "S01":
+        micro(d, f"FRAME {i + 1:02d}/{n:02d}", (W / 2, 98), ink, 17, 3.0,
+              align="center", alpha=150)
+    else:
+        micro(d, f"FRAME {i + 1:02d}/{n:02d}", (W - 86, 98), ink, 16, 2.6,
+              align="right", alpha=145)
 
     # ---- 左侧准星 ----
     draw_crosshair(d, (156, 270), 21, ink, alpha=140)
@@ -578,7 +601,7 @@ def layout_segment(seg: Seg, i: int, n: int, layer: str) -> Image.Image:
         draw_tracked(sd, (4, 42), seg.sub, font(F_NARROW, 26),
                      tuple(ink[:3]) + (200,), 10)
         sub_img = sub_img.rotate(90, expand=True)
-        img.alpha_composite(sub_img, (W - 92, 128))
+        img.alpha_composite(sub_img, (W - 124, 420))
 
     # ---- 右下：条形码 + 码号 + 坐标 ----
     draw_barcode(d, (W - 300, H - 196), 200, 40, ink, seed=11 + i, alpha=205)
@@ -602,21 +625,21 @@ def layout_segment(seg: Seg, i: int, n: int, layer: str) -> Image.Image:
         micro(d, "ONE HIT", (W - 254, H - 282), (255, 255, 255, 255), 18, 2.4,
               alpha=255)
 
-    # ---- S10 收尾：定格后补上字标 ----
+    # ---- S10 收尾：定格后补上字标（放在左下角的白场里，别压在黑裙上） ----
     if shot == "S10":
         appear = 1.0 if i >= 27 else max(0.0, (i - 19) / 8.0)
         if appear > 0:
-            fh = font(F_BLACK, 152)
-            tw = text_width("ONE HIT", fh, -2)
-            draw_tracked(d, (W / 2 - tw / 2, H - 196), "ONE HIT", fh,
-                         tuple(INK[:3]) + (int(235 * appear),), -2)
-            ux = W / 2 + tw / 2 + 8
-            d.ellipse([ux, H - 268, ux + 26, H - 242],
-                      outline=tuple(INK[:3]) + (int(200 * appear),), width=2)
-            draw_tracked(d, (ux + 7, H - 249), "R", font(F_MONO, 15),
-                         tuple(INK[:3]) + (int(200 * appear),), 0)
-            micro(d, "SS26 / SEOUL / 8 LOOKS", (W / 2, H - 128), ink, 18, 4.0,
-                  align="center", alpha=int(170 * appear))
+            fh = font(F_BLACK, 132)
+            base = H - 118
+            draw_tracked(d, (88, base), "ONE HIT", fh,
+                         tuple(INK[:3]) + (int(238 * appear),), -3)
+            ux = 88 + text_width("ONE HIT", fh, -3) + 10
+            d.ellipse([ux, base - 46, ux + 24, base - 22],
+                      outline=tuple(INK[:3]) + (int(205 * appear),), width=2)
+            draw_tracked(d, (ux + 6, base - 28), "R", font(F_MONO, 14),
+                         tuple(INK[:3]) + (int(205 * appear),), 0)
+            micro(d, "SS26 / SEOUL / 8 LOOKS", (88, H - 250), ink, 18, 4.0,
+                  alpha=int(170 * appear))
 
     return img
 
@@ -632,28 +655,42 @@ def compose_frame(seg: Seg, i: int, n: int, index: int,
     t = i / max(n - 1, 1)
     zoom = seg.zoom[0] + (seg.zoom[1] - seg.zoom[0]) * ease_in_out(t)
 
-    if seg.kind == "clip" or preview:
+    if seg.kind == "clip":
         src = halation(src_frames[i])
         frame = camera(src, zoom, seg.anchor)
-        frame = grade_frame(frame, seg.grade, grain=3.2, seed=index)
+        frame = grade_frame(frame, seg.grade, grain=2.2, seed=index)
         canvas = Image.fromarray(frame).convert("RGBA")
         canvas.alpha_composite(layout_segment(seg, i, n, "front"))
         return np.asarray(canvas.convert("RGB"), dtype=np.uint8)
 
     # ---- S01：白纸海报 + 抠像人物 ----
     assert subject is not None
-    s = 1.10 + 0.02 * t
+    s = 1.17 + 0.02 * t
     pw, ph = int(subject.width * s), int(subject.height * s)
     person = subject.resize((pw, ph), Image.Resampling.LANCZOS)
     alpha = person.getchannel("A")
-    prgb = grade_frame(np.asarray(person.convert("RGB"), dtype=np.uint8),
-                       seg.grade, grain=2.4, seed=index, vignette=0.0)
+    prgb = grade_frame(np.asarray(
+        person.convert("RGB").filter(
+            ImageFilter.UnsharpMask(radius=1.0, percent=80, threshold=2)
+        ), dtype=np.uint8),
+                       "poster", grain=1.6, seed=index, vignette=0.0)
     person = Image.fromarray(prgb).convert("RGBA")
     person.putalpha(alpha)
 
     canvas = Image.new("RGBA", (W, H), PAPER)
     canvas.alpha_composite(layout_segment(seg, i, n, "behind"))
-    canvas.alpha_composite(person, (int(W / 2 - pw / 2), int(H - 74 - ph)))
+
+    px, py = int(W / 2 - pw / 2), int(H - 74 - ph)
+    # 1) 不画假影：抠像后她是「贴纸」压在白纸上的，硬加一团椭圆影反而假
+
+    # 2) 白色描边：黑字在她身后时，纯黑衣服会和字糊成一片，这一圈把她「剪」出来
+    outline_px = max(2, int(round(pw / 420)))
+    grown = alpha.filter(ImageFilter.MaxFilter(outline_px * 2 + 1))
+    outline = Image.new("RGBA", person.size, PAPER[:3] + (0,))
+    outline.putalpha(grown)
+    canvas.alpha_composite(outline, (px, py))
+
+    canvas.alpha_composite(person, (px, py))
     canvas.alpha_composite(layout_segment(seg, i, n, "front"))
     return np.asarray(canvas.convert("RGB"), dtype=np.uint8)
 
@@ -674,7 +711,7 @@ def build_frames(only: set[int] | None = None,
             src_frames = [plate] * (n + 2)
         elif seg.kind == "clip":
             if seg.source not in cache:
-                cache[seg.source] = read_clip_frames(seg.source, seg.in_frame, n + 2)[:n]
+                cache[seg.source] = read_clip_frames(seg.source, seg.in_frame, n)
             src_frames = cache[seg.source]
         else:
             still = load_still(seg.source)
@@ -691,13 +728,18 @@ def build_frames(only: set[int] | None = None,
             else:
                 frame = compose_frame(seg, i, n, index, src_frames, subject, preview)
 
-            # 切点两帧的「撕裂」：红青分离，Y2K 转场
-            if index % n < 2 and index > 0:
-                shift = int(24 * (1 - index % n))
-                arr = frame.astype(np.int16)
-                arr[:, :, 0] = np.roll(arr[:, :, 0], shift, axis=1)
-                arr[:, :, 2] = np.roll(arr[:, :, 2], -shift, axis=1)
-                frame = np.clip(arr, 0, 255).astype(np.uint8)
+            # 切点第一帧：一条横向错位的「磁带撕裂」（只撕一条带，不是整幅色散）
+            if index % n == 0 and index > 0:
+                rng = np.random.default_rng(index)
+                y0 = int(rng.integers(240, 760))
+                h = int(rng.integers(28, 64))
+                dx = int(rng.integers(26, 52))
+                arr = frame.copy()
+                band = arr[y0:y0 + h].astype(np.int16)
+                band[:, :, 0] = np.roll(band[:, :, 0], dx, axis=1)
+                band[:, :, 2] = np.roll(band[:, :, 2], -dx, axis=1)
+                arr[y0:y0 + h] = np.clip(band, 0, 255).astype(np.uint8)
+                frame = arr
 
             frames.append(frame)
     return frames

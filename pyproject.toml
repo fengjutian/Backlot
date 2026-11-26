@@ -3,14 +3,15 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "h3-film-pipeline"
-version = "1.0.0"
-description = "MiniMax H3 / H3-Image 本地短片流水线：参考图 -> 分镜图 -> 带音效视频 -> 成片"
+#: 分发名带 -h3 后缀：`backlot` 单名在 PyPI 上不一定空着，而 -h3 也说明了底座。
+name = "backlot-h3"
+version = "1.1.0"
+description = "片场 Backlot：MiniMax H3 / H3-Image 本地短片流水线（参考图 -> 分镜图 -> 带音效视频 -> 成片）"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "minimax-h3" }]
-keywords = ["comfyui", "minimax-h3", "video", "image-to-video", "automation"]
+authors = [{ name = "Backlot" }]
+keywords = ["backlot", "comfyui", "minimax-h3", "video", "image-to-video", "automation"]
 
 # 刻意保持零运行时依赖：只用标准库。
 # 唯一前提是「有一个能跑 ComfyUI 的 Python」。
@@ -45,6 +46,9 @@ qa = [
 ]
 
 [project.scripts]
+#: 产品名。`--version` / `--help` 里的 prog 会跟着入口脚本名走（见 h3.cli_parser）。
+backlot = "h3.cli:main"
+#: 兼容别名：旧脚本、docs/06 与 749 项测试都还写着 `h3`。
 h3 = "h3.cli:main"
 
 [tool.setuptools.packages.find]
