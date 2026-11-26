@@ -30,7 +30,7 @@ from h3 import console  # noqa: E402
 
 console.configure_stdio()
 
-#: README 里三处出现测试数量的写法。命名分组 ``n`` 统一指向那个数字。
+#: README 里出现测试数量的几种写法。命名分组 ``n`` 统一指向那个数字。
 PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?P<n>\d+)(?P<suffix>\s*项自动回归测试)"),
     re.compile(r"(?P<n>\d+)(?P<suffix>\s*项 pytest 回归测试)"),
@@ -72,7 +72,7 @@ def counts_in(text: str) -> list[int]:
 
 
 def sync_text(text: str, count: int) -> str:
-    """把三处数量都改成 ``count``，其余内容一字不动。"""
+    """把 README 里出现的数量都改成 ``count``，其余内容一字不动。"""
 
     def replace(match: re.Match[str]) -> str:
         return match.group(0).replace(match.group("n"), str(count), 1)

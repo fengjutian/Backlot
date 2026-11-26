@@ -126,7 +126,8 @@ def test_readme_test_count_matches_suite():
     sync = _load_script("sync_test_count")
     count = sync.collect_count()
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert sync.counts_in(text) == [count, count, count], (
-        f"README 的测试数量与现实不符（实际 {count} 项）；"
+    counts = sync.counts_in(text)
+    assert counts and all(value == count for value in counts), (
+        f"README 的测试数量与现实不符（实际 {count} 项，README 写的是 {counts}）；"
         "运行 python scripts/sync_test_count.py 修复"
     )
