@@ -1386,10 +1386,12 @@ def cmd_all(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """构造命令行解析器。
 
     参数定义住在 :mod:`h3.cli_parser`；这里只把命令实现注册进去。
+    ``prog`` 缺省按入口脚本名推断：装包后是 ``backlot``，
+    ``python -m h3`` 与旧脚本仍是 ``h3``。
     """
     return cli_parser.build_parser({
         "cmd_doctor": cmd_doctor,
@@ -1418,7 +1420,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_deliver": cmd_deliver,
         "cmd_contact": cmd_contact,
         "cmd_all": cmd_all,
-    })
+    }, prog=prog)
 
 
 def main(argv: list[str] | None = None) -> int:

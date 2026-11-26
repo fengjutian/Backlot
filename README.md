@@ -1,6 +1,12 @@
-# MiniMax H3 + H3-Image 本地短片流水线
+# 片场 · Backlot
 
+> **一张 8GB 的卡，就是一间制片厂。**
 > 用**单张 8GB 显卡**在本地跑通「参考图 → 分镜图 → 带原生音效的视频 → 20 秒成片」的完整工程化实现。
+
+**为什么叫「片场」**：片场（backlot）是制片厂后院那块地——布景、道具、演员全在那儿搭起来，
+拍完就拆。这条流水线把同一件事搬进一张显卡：`styles/` 是布景库，`h3/projects/` 是剧本，
+`work/` 是当天拍完的素材。名字只说「这里能拍戏」，不绑定题材——武侠、唐宫、黑色电影、
+赛博朋克在同一个片场里换景，不用为每个题材改一遍引擎。
 
 本仓库复刻自 [hiwise/comfyui](https://github.com/hiwise/comfyui/tree/main/minimax-h3%26h3-image) 的
 《空山剑影》工作流，并在其之上补齐了上游**没有公开**的部分：
@@ -33,6 +39,11 @@
 ---
 
 ## 快速开始
+
+> **命令名**：装包（`pip install -e .`）之后是 `backlot`，例如 `backlot gen assets`；
+> 在源码目录里更常见的是 `python -m h3 ...`。`h3` 是同一个入口的兼容别名，
+> 旧脚本和 docs 里的写法都不用改——`backlot --version` 与 `h3 --version` 输出的
+> 名字跟着你敲的命令走，版本号是同一份。
 
 ```powershell
 # ① 装 ComfyUI（复用系统已装的 torch，省 2.5GB 磁盘）
@@ -72,7 +83,7 @@ python -m h3 assemble       # 20.0s 成片
 ## 目录结构
 
 ```
-minimax-h3/
+backlot/
 ├── README.md                       本文件
 ├── docs/
 │   ├── 01_部署指南.md               ComfyUI 0.45+ / 模型清单 / 虚拟内存 / ffmpeg
@@ -461,12 +472,13 @@ pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
 python -m pytest tests -q      # 749 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
-python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）
+python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 backlot/h3 --version）
 ```
 
 CI 跑：ruff、pytest（带覆盖率）、`scripts/sync_docs_prompts.py --check`、
 `scripts/sync_test_count.py --check`，以及**打包冒烟**（build wheel →
-干净 venv 安装 → `h3 --version` / `h3 plan`）。单测有 5 分钟超时，
+干净 venv 安装 → `backlot --version` / `h3 --version` / `backlot plan`）。两个入口
+都从同一个 `h3.cli:main` 出发，冒烟会一起验。单测有 5 分钟超时，
 ffmpeg 子进程卡住不会把 CI 挂死。
 
 测试覆盖：时轴连续性、17k+5 帧数网格、32 倍数与 ~4.2MP 分辨率约束、

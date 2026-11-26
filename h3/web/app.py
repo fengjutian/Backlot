@@ -38,6 +38,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from .. import __version__
 from .. import clip as clip_mod
 from .. import history as history_mod
 from .. import lock as lock_mod
@@ -776,7 +777,7 @@ def create_app(settings: Settings | None = None, *, token: str = "") -> FastAPI:
     app = FastAPI(
         title="空山剑影 · H3 输入页",
         description="给一段描述，本地生成带音效的武侠短片。",
-        version="1.0.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.state.settings = settings
