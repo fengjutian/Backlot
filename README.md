@@ -13,10 +13,10 @@
 
 | 上游提供了 | 本仓库补齐 |
 | --- | --- |
-| 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
+| 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`backlot` / `h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 749 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 764 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -96,6 +96,8 @@ backlot/
 │   ├── 08_项目实录_大明宫词.md        16:9 实战：8 镜提示词 / EDL / 质检 / 踩坑
 │   ├── 09_龙门客栈项目复盘.md        12 镜复盘：身份/接力/动作/QA/交付经验
 │   ├── 10_项目实录_雨夜东京.md       20s 追车实录：新建风格包 / 双锚点 / 480 帧 EDL / 限幅混音
+│   ├── 11_项目实录_ONE_HIT.md       15s 造型手册：剧照当首帧 / 160BPM 卡点 / 排版层 / 12 条教训
+│   ├── 12_ONE_HIT_提示词全表.md      生成的提示词全表（剧照 + 三段式视频提示词）
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
 │   └── upstream/                    上游原始文档（剧本与视听设计、提示词全表）
 ├── workflows/                      上游 3 份 ComfyUI UI 工作流（可直接拖进浏览器）
@@ -138,13 +140,18 @@ backlot/
 │   ├── tang-palace/                唐代宫廷 · 烛光 16:9（《大明宫词》）
 │   ├── cyberpunk-blade-runner/     赛博朋克 · 1982 模拟科幻（目录式）
 │   ├── no-figures-cyberpunk/       空镜赛博朋克（目录式）
+│   ├── tokyo-rain-chase/           雨夜东京 · 冷蓝霓虹（《雨夜东京》）
+│   ├── y2k-editorial/              韩系棚拍时装 editorial（《ONE HIT》）
 │   ├── no-figures-wuxia.txt        空镜武侠：删掉默认底座里的「人物激活器」
 │   └── _template/                  新风格脚手架（不会被 list 收录）
 ├── scripts/                        setup / download / run / sync 等通用脚本
 │   ├── assemble_tang_palace.py     《大明宫词》15s 成片装配（EDL / 调色 / 2K / 混音）
+│   ├── assemble_fashion_lookbook.py 《ONE HIT》15s 装配（排版 / 抠像 / 160BPM 混音）
+│   ├── fashion_lookbook_shots.py   《ONE HIT》剧照当首帧出 9 段视频
+│   ├── fashion_lookbook_audio.py   《ONE HIT》160 BPM 配乐合成
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          749 项 pytest 回归测试
+└── tests/                          764 项 pytest 回归测试
 ```
 
 ---
@@ -469,7 +476,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 749 项测试
+python -m pytest tests -q      # 764 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 backlot/h3 --version）

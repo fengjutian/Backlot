@@ -27,14 +27,34 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from h3 import clip as clip_mod  # noqa: E402
 from h3 import console, project as project_mod, project_runner, prompts  # noqa: E402
+from h3 import runner as runner_mod  # noqa: E402
 
 
 console.configure_stdio()
 
 
-def render(project: project_mod.Project) -> str:
-    """整个项目的提示词表（Markdown）。"""
+def _first_frame_core(core: str) -> str:
+    """首帧就是现成剧照（``--skip-image``）时，``{P1}`` 没有槽位可编号。
+
+    和 ``scripts/fashion_lookbook_shots.py`` 里的替换逐字一致——不改的话模型会把
+    ``{P1}`` 当成要画进画面的文字。
+    """
+    return (
+        core.replace("the same woman from {P1}", "the same woman as the first frame")
+        .replace("from {P1}", "from the first frame")
+        .replace("in {P1}", "in the first frame")
+        .replace("{P1}", "the first frame")
+    )
+
+
+def render(project: project_mod.Project, *, first_frame_plate: bool = False) -> str:
+    """整个项目的提示词表（Markdown）。
+
+    :param first_frame_plate: 这条片子是「剧照当首帧」跑的（``--skip-image``）：
+        视频提示词按 ``h3.clip`` 的模板导出，``{P1}`` 换成 ``the first frame``。
+    """
     style = (
         prompts.resolve_style_pack(project.style)
         if project.style is not None
@@ -50,15 +70,54 @@ def render(project: project_mod.Project) -> str:
         "",
         "> 本文件由 `scripts/dump_project_prompts.py` 生成，"
         "与运行时走同一条拼装路径。改项目文件后重新生成，不要手改。",
+        ">",
+        "> 帧数是**生成端**的长度（只能落在 17k+5 网格上）；成片时长以装配脚本的"
+        " EDL 为准，通常是裁短到整秒。",
         "",
     ]
+    if project.assets:
+        lines += [
+            "## 资产 / 造型剧照",
+            "",
+            "| id | 标题 | 尺寸 | seed | 参考图 |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for asset in project.assets:
+            lines.append(
+                f"| `{asset.id}` | {asset.title} | {asset.width}×{asset.height} | "
+                f"{asset.seed} | {', '.join(asset.refs) or '无'} |"
+            )
+        lines.append("")
+        for asset in project.assets:
+            prompt = runner_mod.asset_prompt(asset, default_style=style)
+            lines += [
+                f"### {asset.id} · {asset.title}",
+                "",
+                "```text",
+                prompt,
+                "```",
+                "",
+            ]
+
     for index, shot in enumerate(project.shots, start=1):
         core = project_mod.shot_core(project, shot)
         anamorphic = bool(style is not None and style.anamorphic)
+        if first_frame_plate:
+            core = _first_frame_core(core)
         image_prompt = prompts.compose(core, anamorphic=anamorphic, style=style)
-        video_prompt = project_runner.shot_video_prompt(
-            shot, index, style=style, core=core
-        )
+        if first_frame_plate:
+            texts = clip_mod.compose_clip_prompts(
+                core,
+                refs_count=0,
+                motion=shot.motion,
+                soundscape=shot.sound,
+                style=style,
+            )
+            video_prompt = texts.video
+        else:
+            video_prompt = project_runner.shot_video_prompt(
+                shot, index, style=style, core=core
+            )
         lines += [
             f"## {shot.id} · {shot.title}",
             "",
@@ -69,7 +128,8 @@ def render(project: project_mod.Project) -> str:
             f"- 角色：{', '.join(shot.characters) or '无'}",
             f"- 设计备注：{shot.note}" if shot.note else "",
             "",
-            "**首帧图提示词**",
+            "**首帧图提示词**（剧照当首帧时这一段不提交，只作对照）"
+            if first_frame_plate else "**首帧图提示词**",
             "",
             "```text",
             image_prompt,
@@ -77,9 +137,10 @@ def render(project: project_mod.Project) -> str:
             "",
         ]
         if video_prompt:
-            video_prompt = video_prompt.replace("{P1}", "<Picture 1>").replace(
-                "{P2}", "<Picture 2>"
-            )
+            if not first_frame_plate:
+                video_prompt = video_prompt.replace("{P1}", "<Picture 1>").replace(
+                    "{P2}", "<Picture 2>"
+                )
             lines += ["**视频提示词（三段式）**", "", "```text", video_prompt, "```", ""]
         else:
             lines += ["**视频提示词**：未单独指定，走 `h3 clip` 默认模板。", ""]
@@ -90,6 +151,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="导出项目的全部提示词（Markdown）")
     parser.add_argument("name", help="项目名（如 tang-palace）")
     parser.add_argument("--out", type=Path, default=None, help="写入文件（默认打印到 stdout）")
+    parser.add_argument(
+        "--first-frame-plate", action="store_true",
+        help="剧照当首帧的片子（--skip-image）：视频提示词按 h3.clip 模板导出",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -98,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"失败: {exc}")
         return 1
 
-    text = render(project)
+    text = render(project, first_frame_plate=args.first_frame_plate)
     if args.out is None:
         sys.stdout.write(text)
     else:

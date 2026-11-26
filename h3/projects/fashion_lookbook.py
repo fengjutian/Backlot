@@ -6,6 +6,11 @@
 → 收尾主视觉。全片只有一个人、一个中心、一个节奏（160 BPM，1.5 秒一小节，
 也就是每 3.0 秒两刀、每 1.5 秒一刀）。
 
+**分辨率**
+--------
+剧照 1024×576（两张主视觉 1536×864），视频段 1280×736 —— 8 GB 卡能连续跑完 39 帧的
+上限档位。成片 1080p 是 1.5× 上采样（早期 1024×576 那版是 1.875×，细节全糊在放大里）。
+
 **为什么是「剧照 + 图生视频」而不是「提示词直接出视频」**
 ----------------------------------------------------
 造型手册的命门是**同一个人换了八套衣服还是同一个人**。让视频模型每次从
@@ -28,7 +33,7 @@
 
 **时长**
 --------
-逐段生成 39 帧（1.625s），成片由 ``scripts/assemble_fashion_lookbook.py``
+逐段生成 39 帧（1.625s，1280×736），成片由 ``scripts/assemble_fashion_lookbook.py``
 按 ``CUT_FRAMES`` 每段裁到 36 帧，合计 **360 帧 = 15.000s**。
 生成端只能落在 ``17k+5`` 网格上，凑不出整 15 秒，裁切是唯一能保证
 「总长 15.000s + 24fps」的做法。
@@ -40,6 +45,10 @@ from h3.project import Character, Project, ProjectShot
 #: 剧照与视频都用 16:9 的 1024×576（0.59MP，8GB 卡上稳定跑完 10 段的档位）。
 #: 交付时 2.5× 上采样到 2560×1440，再裁到 1920×1080。
 FRAME_RES = (1024, 576)
+
+#: 视频段的分辨率：1280×736（8GB 卡 39 帧实测 169s，比 1024×576 贵 35%，
+#: 但 1080p 的上采样倍率从 1.875× 降到 1.5×）。736 不是 16:9，成片里上下各切 8px。
+VIDEO_RES = (1280, 736)
 
 #: 两张「主视觉」剧照（特写定妆 + 开场全身）出到 1536×864：
 #: 前者是身份锚点，后者要在后期抠像后当海报底图，像素多一点经得起放大。
@@ -302,9 +311,9 @@ SHOTS = (
         id="S01",
         title="固定机位 · ONE HIT 放大",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y1",),
         characters=("yuna",),
         expected_motion="still",
@@ -333,9 +342,9 @@ SHOTS = (
         id="S02",
         title="特写 · 转向镜头",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y0",),
         characters=("yuna",),
         core=(
@@ -363,9 +372,9 @@ SHOTS = (
         id="S03",
         title="造型 01 · 黑色廓形西装",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y2",),
         characters=("yuna",),
         core=(
@@ -390,9 +399,9 @@ SHOTS = (
         id="S04",
         title="造型 02 · 红色漆皮风衣",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y3",),
         characters=("yuna",),
         core=(
@@ -417,9 +426,9 @@ SHOTS = (
         id="S05",
         title="造型 03 · 猩红针织长裙转身",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y4",),
         characters=("yuna",),
         core=(
@@ -446,9 +455,9 @@ SHOTS = (
         id="S06",
         title="造型 04 · 运动夹克低机位",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y5",),
         characters=("yuna",),
         core=(
@@ -475,9 +484,9 @@ SHOTS = (
         id="S07",
         title="造型 05 · 皮束胸蹲姿",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y6",),
         characters=("yuna",),
         core=(
@@ -504,9 +513,9 @@ SHOTS = (
         id="S08",
         title="造型 06 · 黄油黄制服 + 蓝发",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y7",),
         characters=("yuna-blue",),
         core=(
@@ -533,9 +542,9 @@ SHOTS = (
         id="S09",
         title="造型 07 · 黑西装红衬衫走来",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y8",),
         characters=("yuna",),
         core=(
@@ -562,9 +571,9 @@ SHOTS = (
         id="S10",
         title="收尾主视觉 · 抱臂定格",
         frames=39,
-        width=FRAME_RES[0],
-        height=FRAME_RES[1],
-        video_res=FRAME_RES,
+        width=VIDEO_RES[0],
+        height=VIDEO_RES[1],
+        video_res=VIDEO_RES,
         refs=("Y9",),
         characters=("yuna",),
         core=(
@@ -588,7 +597,7 @@ SHOTS = (
     ),
 )
 
-#: 成片剪辑点（帧 / 24fps）。逐段生成 39 帧（1.625s），这里每段裁到 36 帧，
+#: 成片剪辑点（帧 / 24fps）。逐段生成 39 帧（1.625s，1280×736），这里每段裁到 36 帧，
 #: 合计 **360 帧 = 15.000s**。与 ``scripts/assemble_fashion_lookbook.py`` 的
 #: ``EDL`` 一一对应（那里是入帧 + 时长）。
 CUT_FRAMES = {f"S{i:02d}": 36 for i in range(1, 11)}
