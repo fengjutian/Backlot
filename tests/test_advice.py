@@ -82,7 +82,7 @@ def test_frame_grid_error_names_the_grid():
     assert found.kind == "frame-grid"
 
 
-def test_missing_upstream_artifact_points_at_the_order():
+def test_missing_prerequisite_artifact_points_at_the_order():
     found = advice.diagnose("分镜图 S07.png 不存在")
     assert found is not None
     assert found.kind == "missing-input"

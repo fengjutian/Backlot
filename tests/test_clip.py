@@ -39,7 +39,7 @@ def test_image_prompt_has_no_negation():
     """铁律：场景描述里不能出现否定词。"""
     out = clip.compose_clip_prompts("a lone swordswoman in the mist")
     offenders = NEGATION_PATTERN.findall(out.image)
-    # 风格底座里的 no CGI / not anime 是「风格排除」不是「画面元素排除」，上游实测可用。
+    # 风格底座里的 no CGI / not anime 是「风格排除」不是「画面元素排除」，实测可用。
     # 所以这里只检查**主体段**（第一段），底座段不查。
     body = out.image.split("\n\n")[0]
     offenders = NEGATION_PATTERN.findall(body)
@@ -231,7 +231,7 @@ def test_invalid_frame_grid_rejected(frames):
 def test_clip_prompt_never_leaks_negation_into_scene():
     """把 compose 的主体段单独拎出来再查一次否定词。
 
-    风格底座里的 no CGI / not anime 是上游原文、实测可用的风格排除项，
+    风格底座里的 no CGI / not anime 是原文里的风格排除项、实测可用，
     必须保留；这里保证**主体段**干净即可。
     """
     for core in [

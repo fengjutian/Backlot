@@ -97,7 +97,7 @@ def test_concat_joins_segments(tmp_path: pathlib.Path):
 
 
 def test_fade_keeps_duration_and_audio(tmp_path: pathlib.Path):
-    """成片总长必须被 -t 卡死到计划值，不受上游分段的 AAC 累积误差影响。"""
+    """成片总长必须被 -t 卡死到计划值，不受前序分段的 AAC 累积误差影响。"""
     ffmpeg = _ffmpeg_or_skip()
     a = _make_clip(ffmpeg, tmp_path / "a.mp4", 2.0, 440)
     b = _make_clip(ffmpeg, tmp_path / "b.mp4", 2.0, 660)
