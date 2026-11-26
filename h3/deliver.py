@@ -89,7 +89,8 @@ def build_filters(duration: float, opts: DeliverOptions) -> tuple[str, str]:
             f"text='{_drawtext_escape(opts.title)}':"
             f"fontsize={opts.title_size}:fontcolor=white@0.92:"
             f"x=(w-text_w)/2:y={opts.title_y}:"
-            "shadowcolor=black@0.6:shadowx=2:shadowy=2"
+            "shadowcolor=black@0.6:shadowx=2:shadowy=2:"
+            "enable='between(t,0.15,3.0)'"
         )
 
     audio: list[str] = []
@@ -124,7 +125,8 @@ def build_command(
             f"[1:a]lowpass=f=1200,volume={opts.bed_db}dB[bed]"
         )
         pieces.append(
-            "[a0][bed]amix=inputs=2:duration=first:dropout_transition=0[a]"
+            "[a0][bed]amix=inputs=2:duration=first:dropout_transition=0:"
+            "normalize=0[a]"
         )
     else:
         pieces.append(f"[0:a]{af}[a]")

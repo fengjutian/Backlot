@@ -279,6 +279,33 @@ def build_parser(commands: Mapping[str, Callable]) -> argparse.ArgumentParser:
     pp.set_defaults(func=commands["cmd_project_assets"])
 
     pp = project_sub.add_parser(
+        "lock", parents=[common],
+        help="锁定配方与产物 SHA（默认整片；pinned 后不再重算）")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--shots", help="只锁这些镜（逗号分隔；默认全片）")
+    pp.set_defaults(func=commands["cmd_project_lock"])
+
+    pp = project_sub.add_parser(
+        "unlock", parents=[common],
+        help="解除 pinned（--shots 只解这些；默认删整个锁）")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--shots", help="只解这些镜（逗号分隔）")
+    pp.set_defaults(func=commands["cmd_project_unlock"])
+
+    pp = project_sub.add_parser(
+        "verify", parents=[common],
+        help="校验锁：输入/产物 SHA 有任何漂移就返回 1")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.set_defaults(func=commands["cmd_project_verify"])
+
+    pp = project_sub.add_parser(
+        "identity", parents=[common],
+        help="生成身份复核图：定妆照 + 每镜首帧并排（人工检查换人/换装）")
+    pp.add_argument("name", help="项目名（如 dragon-inn）")
+    pp.add_argument("--out", help="输出路径（默认 work/qa/<name>-identity.png）")
+    pp.set_defaults(func=commands["cmd_project_identity"])
+
+    pp = project_sub.add_parser(
         "ab", parents=[common],
         help="单镜 A/B：同提示词跑 N 个 seed，按运动量选最好的一版")
     pp.add_argument("name", help="项目名（如 dragon-inn）")

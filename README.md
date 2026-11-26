@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 730 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 738 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -83,6 +83,7 @@ minimax-h3/
 │   ├── 06_命令行自动化参考.md         h3 工具完整用法
 │   ├── 07_多风格与风格包设计.md       StylePack / Project 分层与风格包格式
 │   ├── 08_项目实录_大明宫词.md        16:9 实战：8 镜提示词 / EDL / 质检 / 踩坑
+│   ├── 09_龙门客栈项目复盘.md        12 镜复盘：身份/接力/动作/QA/交付经验
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
 │   └── upstream/                    上游原始文档（剧本与视听设计、提示词全表）
 ├── workflows/                      上游 3 份 ComfyUI UI 工作流（可直接拖进浏览器）
@@ -97,6 +98,8 @@ minimax-h3/
 │   ├── runner.py                   批量调度（断点续跑、串行、计时）
 │   ├── assemble.py                 ffmpeg 裁剪 / 拼接 / 淡入淡出
 │   ├── deliver.py                  交付后处理：2× 上采样 / 片名 / 底噪 / 切点微淡
+│   ├── ab.py                       单镜 A/B：多 seed 按运动量选优
+│   ├── identity.py                 身份复核图：定妆照 + 每镜首帧
 │   ├── console.py                  控制台输出编码自适应（中文 Windows 不乱码）
 │   ├── clip.py                     旁路入口：给一句提示词就出一段带音效的视频
 │   ├── storyboard.py               旁路入口：给一段故事自动拆分镜并串成一条
@@ -109,6 +112,8 @@ minimax-h3/
 │   ├── advice.py                   失败诊断：错误文本 → 原因 + 下一步
 │   ├── history.py                  本机耗时历史 + 开跑前预估（按生产阶段取样）
 │   ├── manifest.py                 产物输入指纹（改提示词/种子后不再误跳过）
+│   ├── recipe.py                   配方锁：seed/输入/产物 SHA + pinned 跳过
+│   ├── seeds.py                    选中的 seed 持久化（seed_bump / A/B apply）
 │   ├── lint.py                     项目静态检查（角色 look / 占位符 / 参考图 / relay_at）
 │   ├── qa.py                       量化验收（静帧/色调/人物一致性），可选 numpy+Pillow
 │   ├── degrade.py                  OOM 阶梯降级（参考图 → 分辨率 → 帧数）
@@ -127,7 +132,7 @@ minimax-h3/
 │   ├── assemble_tang_palace.py     《大明宫词》15s 成片装配（EDL / 调色 / 2K / 混音）
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          730 项 pytest 回归测试
+└── tests/                          738 项 pytest 回归测试
 ```
 
 ---
@@ -215,6 +220,11 @@ python -m h3 story "竹林深处，斗笠剑客独自伫立，极远景。然后
 python -m h3 project list                      # 有哪些项目
 python -m h3 project show dragon-inn           # 摊开分镜、时轴、设计备注
 python -m h3 project lint dragon-inn           # 提交前静态检查（不连 ComfyUI）
+python -m h3 project identity dragon-inn       # 定妆照 + 每镜首帧的复核图
+python -m h3 project ab dragon-inn --shot S09 --candidates 3  # 单镜多 seed 选优
+python -m h3 project lock dragon-inn            # 锁配方 + 产物 SHA（pinned）
+python -m h3 project verify dragon-inn          # 校验锁：有漂移返回 1
+python -m h3 project unlock dragon-inn --shots S01,S02  # 只解锁这两镜
 python -m h3 project assets cyberpunk-duel     # 生成项目自带的定妆照
 python -m h3 -v project run dragon-inn         # 跑
 python -m h3 -v project run dragon-inn --draft # 草稿：跳过首帧图，约半小时看节奏
@@ -248,6 +258,11 @@ python -m h3 deliver work/clip/dragon-inn.mp4 --scale 2 --title "龙门客栈" \
 > `ProjectShot.relay_at` 可指定「结尾前多少秒」抽接力帧，默认 `-0.08`。
 > `expected_motion="still"` 标记刻意静止的镜头，`--qa-retry` 只量不重拍；
 > `ref_max_side` 可按镜头压小参考图（挂第二锚点时建议 768）。
+>
+> **配方锁**：`h3 project lock` 把每镜 seed/提示词/参考图 hash/产物 SHA 写进
+> `work/clip/<项目>.recipe.json`，并把镜头标成 `pinned`。之后 `project run`
+> 遇到 pinned 镜头只校验 SHA、**不重新生成**；要换版本必须先 `project unlock`。
+> `h3 project verify` 能逐项指出哪一镜的输入或产物变了。
 
 **16:9 与自定义画幅。** 视频端默认 1216×512（2.35:1）。要拍 16:9，
 给镜头写 `video_res=(1024, 576)`——**首帧图和视频必须同一个画幅**，
@@ -382,6 +397,7 @@ python -m h3 clip "雨夜街头，风衣男人点烟" --style noir-1940s --dry-r
 | [06 命令行自动化参考](docs/06_命令行自动化参考.md) | 用 `h3` 跑流水线 |
 | [07 多风格与风格包设计](docs/07_多风格与风格包设计.md) | StylePack / Project 分层、风格包格式、Phase 1 范围 |
 | [08 项目实录 · 大明宫词](docs/08_项目实录_大明宫词.md) | 16:9 对手戏实战：8 镜提示词全文 / EDL / 调色混音链 / 质检 / 踩坑 |
+| [09 龙门客栈项目复盘](docs/09_龙门客栈项目复盘.md) | 12 镜复盘：身份锚定 / 接力 / 动作 / QA / 交付经验 |
 | [styles/README](styles/README.md) | 风格包编写指南（模板、字段、音效、视频头部） |
 | [upstream/00 剧本与视听设计](docs/upstream/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
 | [upstream/01 人物与分镜提示词全表](docs/upstream/01_人物与分镜提示词全表.md) | 上游原始提示词表 |
@@ -440,7 +456,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 730 项测试
+python -m pytest tests -q      # 738 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）

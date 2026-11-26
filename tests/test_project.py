@@ -240,6 +240,8 @@ def test_empty_shot_mentions_no_body_parts(any_project):
     按**单词**匹配——``handles``（刀柄）里含 ``hand``，那是器物不是人。
     """
     last = any_project.shots[-1]
+    if not (last.style or "").startswith("no-figures"):
+        pytest.skip("这个项目的最后一镜不是空镜（如特写收尾）")
     banned = ["man", "woman", "person", "people", "body", "hand", "face",
               "figure", "silhouette", "shadow", "figure"]
     low = last.core.lower()
@@ -250,6 +252,8 @@ def test_empty_shot_mentions_no_body_parts(any_project):
 def test_empty_shot_weapons_are_dropped_not_lying_crossed(any_project):
     """「描述一件武器」就会顺手画出拿着它的人。"""
     last = any_project.shots[-1]
+    if not (last.style or "").startswith("no-figures"):
+        pytest.skip("这个项目的最后一镜不是空镜（如特写收尾）")
     assert "dropped" in last.core
     assert "lying crossed" not in last.core
 
@@ -1162,3 +1166,29 @@ def test_seed_bump_offsets_derived_seed(run_env):
     )
     base = project_runner.clip_mod.derive_seed(shot.core)
     assert env["clip_calls"][0]["seed"] == (base + 17) % (2**31 - 1)
+
+def test_pinned_shot_skips_generation_and_verifies_hash(run_env):
+    """锁定的镜头只校验，不重新生成。"""
+    from h3 import recipe
+
+    env = run_env
+    shot = project.ProjectShot(id="S01", title="x", core="a scene", motion="walks")
+    proj = project.Project(name="demo", title="Demo", shots=(shot,))
+    env["settings"].clips_dir.mkdir(parents=True, exist_ok=True)
+    (env["settings"].clips_dir / "demo-S01.mp4").write_bytes(b"video" * 1000)
+    (env["settings"].clips_dir / "demo-S01.png").write_bytes(b"image" * 1000)
+    recipe.lock_project(proj, env["settings"])
+    result = project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
+    assert env["clip_calls"] == []
+    assert result.shots[0].ok is True
+    assert "pinned" in result.shots[0].message
+
+def test_seed_override_is_used_by_runner(run_env):
+    from h3 import seeds
+
+    env = run_env
+    shot = project.ProjectShot(id="S01", title="x", core="a scene", motion="walks")
+    proj = project.Project(name="demo", title="Demo", shots=(shot,))
+    seeds.set_seed(env["settings"], "demo", "S01", 12345)
+    project_runner.run_project(None, env["settings"], proj, log=env["logs"].append)
+    assert env["clip_calls"][0]["seed"] == 12345

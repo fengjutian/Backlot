@@ -33,8 +33,10 @@ from . import console as console_mod
 from . import doctor as doctor_mod
 from . import graphs, history as history_mod, plan, prompts as prompts_mod, runner
 from . import lock as lock_mod
+from . import identity as identity_mod
 from . import lint as lint_mod
 from . import project as project_mod
+from . import recipe as recipe_mod
 from . import project_runner as project_runner_mod
 from . import storyboard as storyboard_mod
 from . import styles as styles_mod
@@ -743,6 +745,81 @@ def cmd_project_lint(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_project_lock(args: argparse.Namespace) -> int:
+    """``h3 project lock`` —— 锁定配方 + 产物 SHA。"""
+    settings = _settings_from_args(args)
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    shots = [x.strip() for x in (args.shots or "").split(",") if x.strip()]
+    try:
+        path = recipe_mod.lock_project(
+            project, settings, shots=shots or None,
+        )
+    except (OSError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    recipe = recipe_mod.load_recipe(settings, project.name) or {}
+    locked = [sid for sid, entry in recipe.get("shots", {}).items()
+              if entry.get("pinned")]
+    _echo(f"已锁定 {len(locked)} 镜：{', '.join(sorted(locked))}")
+    _echo(f"锁文件：{path}")
+    return 0
+
+
+def cmd_project_unlock(args: argparse.Namespace) -> int:
+    """``h3 project unlock`` —— 解除 pinned。"""
+    settings = _settings_from_args(args)
+    shots = [x.strip() for x in (args.shots or "").split(",") if x.strip()]
+    removed = recipe_mod.unlock_project(
+        settings, args.name, shots=shots or None,
+    )
+    _echo("已删除整个锁文件" if not shots else f"已解除 {removed} 镜的 pinned")
+    return 0
+
+
+def cmd_project_verify(args: argparse.Namespace) -> int:
+    """``h3 project verify`` —— 校验锁。"""
+    settings = _settings_from_args(args)
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    problems, _recipe = recipe_mod.verify_project(project, settings)
+    if not problems:
+        _echo(f"OK：{project.name} 的配方与产物 SHA 完全一致")
+        return 0
+    for problem in problems:
+        _echo(f"DRIFT  {problem}")
+    _echo(f"共 {len(problems)} 处漂移。要重算先 `project unlock`。")
+    return 1
+
+
+def cmd_project_identity(args: argparse.Namespace) -> int:
+    """``h3 project identity`` —— 定妆照 + 每镜首帧的复核图。"""
+    settings = _settings_from_args(args)
+    try:
+        project = project_mod.load_project(args.name)
+    except (FileNotFoundError, ValueError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    dest = (
+        Path(args.out) if args.out
+        else settings.work_dir / "qa" / f"{project.name}-identity.png"
+    )
+    try:
+        identity_mod.build_review_sheet(project, settings, dest)
+    except (OSError, ValueError, FileNotFoundError) as exc:
+        _echo(f"失败: {exc}")
+        return 1
+    _echo(f"身份复核图：{dest}")
+    _echo("人工看：定妆照 vs 每镜首帧；自动人脸分需另行安装 InsightFace。")
+    return 0
+
+
 def cmd_project_ab(args: argparse.Namespace) -> int:
     """``h3 project ab`` —— 单镜多 seed，按运动量选最好的一版。"""
     settings = _settings_from_args(args)
@@ -1327,6 +1404,10 @@ def build_parser() -> argparse.ArgumentParser:
         "cmd_story": cmd_story,
         "cmd_project_list": cmd_project_list,
         "cmd_project_show": cmd_project_show,
+        "cmd_project_lock": cmd_project_lock,
+        "cmd_project_unlock": cmd_project_unlock,
+        "cmd_project_verify": cmd_project_verify,
+        "cmd_project_identity": cmd_project_identity,
         "cmd_project_ab": cmd_project_ab,
         "cmd_project_lint": cmd_project_lint,
         "cmd_project_assets": cmd_project_assets,

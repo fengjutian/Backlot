@@ -397,6 +397,12 @@ def run_project(
     prefix = style_packs.with_style_suffix(
         prefix, project_style, explicit=project.style is not None,
     )
+    # 配方锁：pinned 镜头只校验、不重算。锁文件在 work/clip/<项目>.recipe.json。
+    from . import recipe as recipe_mod  # 延迟导入，避免模块循环
+    from . import seeds as seeds_mod
+    recipe = recipe_mod.load_recipe(settings, project.name)
+    pinned = recipe_mod.pinned_shots(settings, project.name)
+    seed_overrides = seeds_mod.load_seeds(settings, project.name)
     #: 正式产物的前缀。草稿模式借用正式接力帧时要用它去找文件。
     base_prefix = prefix
     if draft:
@@ -447,6 +453,24 @@ def run_project(
         video_path = settings.clips_dir / f"{label}.mp4"
         image_path = settings.clips_dir / f"{label}.png"
 
+        # ---- pinned take：只校验产物 SHA，绝不重新生成 ----
+        if not dry_run and recipe is not None and shot.id in pinned:
+            current = recipe_mod.shot_entry(project, shot, settings, prefix)
+            problems = recipe_mod.verify_shot(
+                shot.id, current, recipe.get("shots", {}).get(shot.id),
+            )
+            if problems:
+                detail = "pinned 校验失败：" + "；".join(problems)
+                log(f"    {detail}")
+                push(ShotResult(shot.id, False, 0.0, image_path, video_path,
+                                detail))
+                continue
+            log("    pinned：产物 SHA 一致，跳过生成")
+            push(ShotResult(shot.id, True, 0.0, image_path, video_path,
+                            "pinned"))
+            _pull_relay(ffmpeg, relay, prefix, shot, video_path, log)
+            continue
+
         # ---- dry-run：不联网、也不看产物，只把提示词摊开 ----
         # 参考图可能还没生成（接力帧要跑完上一镜才有），所以这里只数张数、
         # 不去解析真实文件——否则离线 dry-run 会在第二镜就报「参考图缺失」。
@@ -464,7 +488,10 @@ def run_project(
                                            "dry-run"))
             continue
 
-        seed = shot.seed if shot.seed is not None else clip_mod.derive_seed(core)
+        seed = (
+            shot.seed if shot.seed is not None
+            else seed_overrides.get(shot.id, clip_mod.derive_seed(core))
+        )
         if seed_bump:
             seed = (seed + int(seed_bump)) % (2**31 - 1)
         key = _shot_fingerprint(settings, all_shots, shot_index, prefix,

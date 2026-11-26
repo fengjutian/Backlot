@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import clip as clip_mod
-from . import assemble, manifest, project as project_mod, project_runner, prompts, qa, styles
+from . import assemble, manifest, project as project_mod, project_runner, prompts, qa, seeds, styles
 from .client import ComfyClient
 from .config import Settings
 
@@ -169,6 +169,7 @@ def apply_best(
         ),
     )
     manifest.mark(settings.clips_dir, final_video.name, key)
+    seeds.set_seed(settings, project.name, shot.id, best.seed)
     ffmpeg = ffmpeg or assemble.find_ffmpeg()
     project_runner.extract_last_frame(
         ffmpeg, final_video,

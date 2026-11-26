@@ -71,6 +71,7 @@ _SHOTS = (
         title="定 · 仰角逼近",
         frames=39,
         refs=("A1",),
+        characters=("ling-shuang",),
         core=(
             "Extreme low angle shot inside a frontier desert inn hall, the same "
             "woman from {P1} standing in the center foreground with her Ming "
@@ -99,6 +100,7 @@ _SHOTS = (
         title="动 · 跃下",
         frames=39,
         refs=("prev",),
+        characters=("ling-shuang",),
         core=(
             "Medium action shot inside the same inn hall, one Dongchang agent "
             "in a brown robe leaping down from the wooden gallery with a curved "
@@ -304,6 +306,7 @@ _SHOTS = (
         id="S09",
         title="最后一击",
         frames=39,
+        seed=71178,
         refs=("prev",),
         characters=("ling-shuang", "dongchang-agent"),
         core=(
