@@ -1,0 +1,50 @@
+id = "tokyo-rain-chase"
+title = "雨夜东京 · 冷蓝霓虹追车"
+description = "好莱坞动作片夜戏：35mm 冷蓝霓虹、湿滑反光路面、雨雾、手持纪实"
+version = "1"
+prompt_file = "style.txt"
+
+# 16:9 球面镜头，不是 2.35 宽银幕（画幅由 ProjectShot.video_res 锁死）。
+anamorphic = false
+aspect = 1.7778
+target_lufs = -17.0
+
+video_header = "Live-action Hollywood action thriller, a 35mm night exterior in rain-soaked Tokyo."
+
+default_sound = "rain hammering sheet metal, wet tires hissing on flooded asphalt, a low engine rumble, distant city traffic"
+
+[[sound_rules]]
+keys = ["雨", "rain", "storm", "downpour"]
+phrase = "rain drumming on the roof and glass, water sheeting off the bodywork"
+
+[[sound_rules]]
+keys = ["引擎", "engine", "rev", "throttle", "car", "车"]
+phrase = "a hard-revving inline-six and a low exhaust growl"
+
+[[sound_rules]]
+keys = ["胎", "tire", "tyre", "skid", "drift", "侧滑"]
+phrase = "tires squealing and ripping through standing water"
+
+[[sound_rules]]
+keys = ["水", "water", "spray", "splash", "积水"]
+phrase = "a sheet of water slapping the underbody and splashing off the glass"
+
+[[sound_rules]]
+keys = ["霓虹", "neon", "sign", "signage"]
+phrase = "a faint electrical buzz from neon tubing"
+
+[[sound_rules]]
+keys = ["隧道", "tunnel"]
+phrase = "a tunnel roar with a long concrete echo and sodium lamps whipping past"
+
+[[sound_rules]]
+keys = ["警", "siren", "police", "pursuit"]
+phrase = "a distant siren and the rising howl of a pursuing engine"
+
+[[sound_rules]]
+keys = ["街", "street", "city", "路口", "intersection"]
+phrase = "wet traffic hissing past, a far-off crosswalk signal chirping"
+
+[[sound_rules]]
+keys = ["雨刮", "wiper", "windshield", "wind screen"]
+phrase = "windshield wipers thumping across wet glass"

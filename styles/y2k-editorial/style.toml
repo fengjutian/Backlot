@@ -1,0 +1,38 @@
+id = "y2k-editorial"
+title = "Y2K 时装大片 / 韩系造型手册"
+description = "首尔棚拍时装 editorial：硬光无缝背景、黑白基底 + 红色点缀、Y2K 杂志排版"
+version = "1"
+prompt_file = "style.txt"
+
+# 16:9 棚拍画幅，不是 2.35 宽银幕。
+anamorphic = false
+aspect = 1.7778
+target_lufs = -16.0
+
+video_header = "Live-action high-end Korean fashion film, a real studio fashion shoot captured on a cinema camera."
+
+default_sound = "the quiet hush of an empty white photo studio, a faint fabric rustle, one soft shutter click far away"
+
+[[sound_rules]]
+keys = ["棚", "studio", "backdrop", "white"]
+phrase = "the dry hush of an empty photo studio with a high ceiling"
+
+[[sound_rules]]
+keys = ["衣", "coat", "fabric", "silk", "jacket", "dress", "suit", "vinyl", "leather"]
+phrase = "a soft rustle of heavy fabric shifting"
+
+[[sound_rules]]
+keys = ["hair", "发", "turn", "转身"]
+phrase = "a light whisper of hair sweeping through the air"
+
+[[sound_rules]]
+keys = ["步", "walk", "step", "stride"]
+phrase = "two sharp heel clicks on a hard studio floor"
+
+[[sound_rules]]
+keys = ["快门", "shutter", "flash", "camera"]
+phrase = "one crisp camera shutter click and a soft flash pop"
+
+[[sound_rules]]
+keys = ["蹲", "crouch", "knee"]
+phrase = "the creak of leather and a soft breath as she drops low"

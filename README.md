@@ -10,7 +10,7 @@
 | 2 份 ComfyUI UI 工作流 | **API 版的自动化工具链**（`h3` 命令行） |
 | 2 篇创作方案文档 | **A1–A5 / S01–S10 全部提示词成稿**（上游只有摘要） |
 | 部署要点概述 | **逐节点 API 键名速查**（直接摘自 ComfyUI v0.45.0 源码） |
-| 3 条实战踩坑记录 | **扩展排错手册** + 738 项自动回归测试 |
+| 3 条实战踩坑记录 | **扩展排错手册** + 749 项自动回归测试 |
 
 > **本仓库已在本机跑通完整链路**：RTX 4060 8GB + 16GB 内存，
 > 5 张资产底图 → 10 张分镜图 → 10 段带原生音效视频 → **20.000 秒成片**
@@ -84,6 +84,7 @@ minimax-h3/
 │   ├── 07_多风格与风格包设计.md       StylePack / Project 分层与风格包格式
 │   ├── 08_项目实录_大明宫词.md        16:9 实战：8 镜提示词 / EDL / 质检 / 踩坑
 │   ├── 09_龙门客栈项目复盘.md        12 镜复盘：身份/接力/动作/QA/交付经验
+│   ├── 10_项目实录_雨夜东京.md       20s 追车实录：新建风格包 / 双锚点 / 480 帧 EDL / 限幅混音
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
 │   └── upstream/                    上游原始文档（剧本与视听设计、提示词全表）
 ├── workflows/                      上游 3 份 ComfyUI UI 工作流（可直接拖进浏览器）
@@ -132,7 +133,7 @@ minimax-h3/
 │   ├── assemble_tang_palace.py     《大明宫词》15s 成片装配（EDL / 调色 / 2K / 混音）
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          738 项 pytest 回归测试
+└── tests/                          749 项 pytest 回归测试
 ```
 
 ---
@@ -398,6 +399,7 @@ python -m h3 clip "雨夜街头，风衣男人点烟" --style noir-1940s --dry-r
 | [07 多风格与风格包设计](docs/07_多风格与风格包设计.md) | StylePack / Project 分层、风格包格式、Phase 1 范围 |
 | [08 项目实录 · 大明宫词](docs/08_项目实录_大明宫词.md) | 16:9 对手戏实战：8 镜提示词全文 / EDL / 调色混音链 / 质检 / 踩坑 |
 | [09 龙门客栈项目复盘](docs/09_龙门客栈项目复盘.md) | 12 镜复盘：身份锚定 / 接力 / 动作 / QA / 交付经验 |
+| [10 项目实录 · 雨夜东京](docs/10_项目实录_雨夜东京.md) | 20s 飙车实录：新建风格包 / 双锚点（人+车）/ 73 帧上限与 480 帧 EDL / 限幅混音 / 踩坑 |
 | [styles/README](styles/README.md) | 风格包编写指南（模板、字段、音效、视频头部） |
 | [upstream/00 剧本与视听设计](docs/upstream/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
 | [upstream/01 人物与分镜提示词全表](docs/upstream/01_人物与分镜提示词全表.md) | 上游原始提示词表 |
@@ -456,7 +458,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 738 项测试
+python -m pytest tests -q      # 749 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 h3 --version）
