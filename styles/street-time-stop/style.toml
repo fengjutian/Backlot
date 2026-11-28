@@ -1,0 +1,45 @@
+id = "street-time-stop"
+title = "日式街拍 / 阴天胶片"
+description = "东京居民区小巷，5200K 阴天柔光，水泥灰与暖木色，低饱和 35mm 胶片，写实日系街拍"
+version = "1"
+prompt_file = "style.txt"
+
+anamorphic = false
+aspect = 1.7778
+target_lufs = -18.0
+
+video_header = "Live-action Japanese street-photography film, a real 35mm frame from a deadpan everyday comedy."
+
+default_sound = "a quiet Tokyo residential alley on an overcast afternoon, a light breeze, distant city hum, a few crows far away, faint electricity buzzing in the wires"
+
+[[sound_rules]]
+keys = ["alley", "小巷", "街", "street"]
+phrase = "a narrow residential alley, a light breeze moving dry leaves over asphalt, distant city hum"
+
+[[sound_rules]]
+keys = ["footstep", "walk", "脚步", "走"]
+phrase = "soft rubber-soled footsteps on damp asphalt"
+
+[[sound_rules]]
+keys = ["bottle", "瓶", "water", "水"]
+phrase = "thin plastic creaking, water sloshing gently inside a bottle"
+
+[[sound_rules]]
+keys = ["cap", "盖", "拧"]
+phrase = "the sharp crack of a plastic bottle cap being twisted open"
+
+[[sound_rules]]
+keys = ["watch", "怀表", "click", "咔哒"]
+phrase = "a precise metallic click from a vintage pocket watch crown"
+
+[[sound_rules]]
+keys = ["crush", "stomp", "踩", "扁"]
+phrase = "a hollow plastic bottle crunching flat under a canvas shoe"
+
+[[sound_rules]]
+keys = ["bicycle", "自行车"]
+phrase = "a bicycle chain ticking softly as an old wheel settles"
+
+[[sound_rules]]
+keys = ["wind", "风"]
+phrase = "a light wind through overhead wires"

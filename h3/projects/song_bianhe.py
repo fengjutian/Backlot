@@ -10,7 +10,10 @@
 ----------------------------
 剧本第 7 镜写的是「双人对切」。对切在成片上必须是两个机位，不能靠一条
 连续镜头假装。所以把第 7 镜拆成 S07A（青）与 S07B（月）两条 56 帧素材，
-各取 48 帧，剪成 2.0s + 2.0s 的正反打。其余七镜各一条。
+剪成 2.0s + 2.33s 的正反打。收尾不再拆：S09 用一条 124 帧素材，剪成
+**4.67s 的航拍拉高后拉**，让最后五秒真正是一镜到底。上一版曾在桥顶加
+一个 2.0s 的相视镜（S08），结果最后 9 秒连切四刀，节奏太赶；这一版把
+那 2 秒还给航拍，收尾重新喘上气。
 
 **为什么每镜独立挂锚点、不走末帧接力**
 ----------------------------------
@@ -21,18 +24,21 @@
 锚点分配：
   * P1 月（月白襦裙）——S04 水面特写、S07B 对切；
   * P2 青（浅青褙子）——S07A 对切；
-  * P3 双人桥上全身——S02/S03/S05/S08，锁死两人身高、服色、相对位置；
-  * P4 荷塘柳岸空镜——S01/S05/S08，锁死水域、桥、柳、荷的布局；
-  * P5 汴河市井全景——S06，锁死街市密度与北宋质感。
-S01 的两个人是航拍远景里的小身影，不挂人脸锚点；S06 的两个人从船窗探身，
-脸只占很小面积，靠 P5 的市井 + 角色 look 逐字注入兜住。
+  * P3 双人桥上全身——S02/S03/S05，锁死两人身高、服色、相对位置；
+  * P4 荷塘柳岸航拍——备用环境板，最终未挂（S01/S09 用纯文字航拍，避免
+          参考图把机位拉回地面）；
+  * P5 汴河市井全景——S06，锁死街市密度与北宋质感；
+  * P6 月·桥上特写——S04/S07B，给对切一个和 P3 同脸的特写锚点。
+S01/S09 的两个人是航拍远景里的小身影，不挂人脸锚点、也不注入角色 look，
+避免模型在远景里再生成两个大的人；S06 的两个人从船窗探身，脸只占很小
+面积，靠 P5 的市井 + 角色 look 逐字注入兜住。
 
 **时长**
 --------
-生成端逐镜 73 / 107 / 124 帧（3.04 / 4.46 / 5.17s），成片按
+生成端逐镜 56 / 73 / 107 / 124 帧（2.33 / 3.04 / 4.46 / 5.17s），成片按
 ``scripts/assemble_song_bianhe.py`` 的 EDL 裁到 **720 帧 = 30.000s**：
-4 / 3 / 3 / 3 / 4 / 4 / 2+2 / 5 秒。生成端凑不出整 30 秒，裁切是唯一
-能同时保证「总长 30.000s + 24fps + 每句台词完整」的做法。
+4 / 3 / 3 / 3 / 4 / 4 / 2+2.33 / 4.67 秒。生成端凑不出整 30 秒，裁切是
+唯一能同时保证「总长 30.000s + 24fps + 每句台词完整」的做法。
 
 **声音**
 --------
@@ -51,20 +57,23 @@ FRAME_RES = (1024, 576)
 #: 角色圣经。两人的骨相、发式、发饰、服色必须能在一句话里分辨出来：
 #: 月 = 长椭圆脸、低垂鬟、玉簪、月白；青 = 略圆脸、低髻、银钗、浅青。
 YUE_LOOK = (
-    "Yue, a 24-year-old Song dynasty woman with a soft oval face, calm "
-    "almond-shaped eyes with dark lashes, fine straight brows, a small straight "
-    "nose, pale warm skin, black hair parted in the middle and gathered into a "
-    "low loose chignon at the nape with a single pale jade hairpin, wearing a "
-    "moon-white silk ruqun with a low crossed collar, a narrow pale grey silk "
-    "sash and a thin translucent ivory shawl"
+    "Yue, a slender 24-year-old Song dynasty woman with a delicate oval face "
+    "and a fine jawline, a long neck, narrow shoulders, a slim waist and a "
+    "willowy figure, calm almond-shaped eyes with dark lashes, fine straight "
+    "brows, a small straight nose, pale warm skin, black hair parted in the "
+    "middle and gathered into a low loose chignon at the nape with a single "
+    "pale jade hairpin, wearing a moon-white silk ruqun with a low crossed "
+    "collar, a narrow pale grey silk sash cinching the waist, the skirt falling "
+    "in a straight narrow line, and a thin translucent ivory shawl"
 )
 QING_LOOK = (
-    "Qing, a 23-year-old Song dynasty woman with a slightly round face, bright "
-    "quick almond eyes, softly arched brows, a small nose, a light warm "
+    "Qing, a slender 23-year-old Song dynasty woman with a bright oval face and "
+    "a fine jawline, a long neck, narrow shoulders, a slim waist and a willowy "
+    "figure, quick almond eyes, softly arched brows, a small nose, a light warm "
     "complexion, black hair gathered into a neat low bun with a fine silver "
     "hairpin and two tiny silver pins, wearing a pale celadon-green silk beizi "
-    "over a white inner robe and a tea-brown skirt, a small plain cloth pouch at "
-    "her waist"
+    "cut close to the shoulders over a white inner robe and a narrow tea-brown "
+    "skirt, a small plain cloth pouch at her waist"
 )
 
 CHARACTERS = (
@@ -89,17 +98,19 @@ ASSETS = (
         seed=1101,
         style="song-bianhe",
         prompt=(
-            "Waist-up portrait of Yue, a 24-year-old Song dynasty woman with a "
-            "soft oval face, calm almond-shaped eyes with dark lashes, fine "
-            "straight brows, a small straight nose, pale warm skin, black hair "
-            "parted in the middle and gathered into a low loose chignon at the "
-            "nape with a single pale jade hairpin, wearing a moon-white silk "
-            "ruqun with a low crossed collar, a narrow pale grey silk sash and a "
-            "thin translucent ivory shawl, standing on a willow-lined lotus pond "
-            "bank in early summer, soft overcast morning light, a calm quiet "
-            "expression, looking slightly toward the camera, blurred lotus "
-            "leaves and willow branches behind her, shallow depth of field, "
-            "85mm portrait lens"
+            "Waist-up portrait of Yue, a slender 24-year-old Song dynasty woman "
+            "with a delicate oval face and a fine jawline, a long neck, narrow "
+            "shoulders, a slim waist and a willowy figure, calm almond-shaped "
+            "eyes with dark lashes, fine straight brows, a small straight nose, "
+            "pale warm skin, black hair parted in the middle and gathered into a "
+            "low loose chignon at the nape with a single pale jade hairpin, "
+            "wearing a moon-white silk ruqun with a low crossed collar, a narrow "
+            "pale grey silk sash cinching the waist, the skirt falling in a "
+            "straight narrow line, and a thin translucent ivory shawl, standing "
+            "on a willow-lined lotus pond bank in early summer, soft overcast "
+            "morning light, a calm quiet expression, looking slightly toward the "
+            "camera, blurred lotus leaves and willow branches behind her, "
+            "shallow depth of field, 85mm portrait lens"
         ),
     ),
     Asset(
@@ -110,17 +121,18 @@ ASSETS = (
         seed=1102,
         style="song-bianhe",
         prompt=(
-            "Waist-up portrait of Qing, a 23-year-old Song dynasty woman with a "
-            "slightly round face, bright quick almond eyes, softly arched brows, "
-            "a small nose, a light warm complexion, black hair gathered into a "
-            "neat low bun with a fine silver hairpin and two tiny silver pins, "
-            "wearing a pale celadon-green silk beizi over a white inner robe and "
-            "a tea-brown skirt, a small plain cloth pouch at her waist, holding "
-            "a plain round silk fan with a pale bamboo handle, standing on the "
-            "same willow-lined lotus pond bank, soft overcast morning light, a "
-            "relaxed half-smile, looking slightly toward the camera, blurred "
-            "willow and water behind her, shallow depth of field, 85mm portrait "
-            "lens"
+            "Waist-up portrait of Qing, a slender 23-year-old Song dynasty woman "
+            "with a bright oval face and a fine jawline, a long neck, narrow "
+            "shoulders, a slim waist and a willowy figure, quick almond eyes, "
+            "softly arched brows, a small nose, a light warm complexion, black "
+            "hair gathered into a neat low bun with a fine silver hairpin and two "
+            "tiny silver pins, wearing a pale celadon-green silk beizi cut close "
+            "to the shoulders over a white inner robe and a narrow tea-brown "
+            "skirt, a small plain cloth pouch at her waist, holding a plain round "
+            "silk fan with a pale bamboo handle, standing on the same "
+            "willow-lined lotus pond bank, soft overcast morning light, a relaxed "
+            "half-smile, looking slightly toward the camera, blurred willow and "
+            "water behind her, shallow depth of field, 85mm portrait lens"
         ),
     ),
     Asset(
@@ -136,8 +148,10 @@ ASSETS = (
             "the left in a moon-white ruqun with a pale jade hairpin, slightly "
             "taller and quieter, Qing on the right in a pale celadon-green beizi "
             "with a silver hairpin, a little shorter, holding her round silk fan, "
-            "standing side by side on a weathered wooden bridge over a dense "
-            "lotus pond, both turned three-quarters toward the distant river, "
+            "both slender and willowy with long necks, narrow shoulders and slim "
+            "waists, standing tall side by side on a weathered wooden bridge over "
+            "a dense lotus pond, the moon-white skirt falling in a straight "
+            "narrow line, both turned three-quarters toward the distant river, "
             "calm relaxed expressions, the wooden railing and dark water below, "
             "lotus leaves and tall blossoms crowding the pond, weeping willows at "
             "both edges of the frame, a distant stone arch bridge and tiled river "
@@ -191,8 +205,9 @@ ASSETS = (
         refs=("P3",),
         prompt=(
             "Close-up portrait of Yue, the woman on the left in the moon-white "
-            "ruqun from {P1}, from the chest up on the wooden bridge, soft "
-            "overcast morning light on her oval face, calm almond eyes, a single "
+            "ruqun from {P1}, from the chest up on the wooden bridge, a slender "
+            "oval face with a fine jawline, a long neck and narrow shoulders, "
+            "soft overcast morning light on her face, calm almond eyes, a single "
             "pale jade hairpin in her low chignon, the lotus pond and willow "
             "branches blurred behind her, shallow depth of field, 85mm portrait "
             "lens"
@@ -209,14 +224,18 @@ SHOTS = (
         height=FRAME_RES[1],
         video_res=FRAME_RES,
         seed=1201,
-        refs=("P4",),
-        characters=("yue", "qing"),
+        refs=(),
+        characters=(),
         core=(
-            "High aerial drone view over " + LOTUS + ", the same lotus pond and "
-            "willow bank from {P1}, seen from far above, a weathered wooden bridge "
-            "crossing a narrow inlet at frame right, and two small figures, Yue in "
-            "moon-white and Qing in pale celadon, walking along the willow-shaded "
-            "path toward the wooden bridge"
+            "Extreme high aerial drone view looking down at a steep angle over a "
+            "vast lotus pond and willow-lined Bianhe waterway in early summer "
+            "Bianjing, dense round lotus leaves and tall pale pink blossoms "
+            "covering the water, weeping willows trailing along the banks, a "
+            "narrow weathered wooden causeway crossing the pond toward a small "
+            "wooden bridge, a distant stone arch bridge and low tiled market roofs "
+            "in soft haze, two tiny figures, one in moon-white and one in pale "
+            "celadon, walking along the causeway far below, their shadows small on "
+            "the boards"
         ),
         motion=(
             "the drone pushes slowly forward and descends a little, willow "
@@ -239,22 +258,24 @@ SHOTS = (
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
-        seed=1202,
+        seed=1212,
         refs=("P3",),
         characters=("yue", "qing"),
         core=(
-            "Quick lateral medium two-shot on the weathered wooden bridge, the "
-            "same two women from {P1}, Yue at the railing looking down at the "
-            "lotus pond, Qing beside her offering a plain round silk fan with a "
-            "pale bamboo handle, dense lotus leaves in the foreground, dark green "
-            "water below, willows at the frame edges, soft overcast morning light "
-            "on their faces"
+            "Medium waist-up two-shot on the weathered wooden bridge, the same "
+            "two women from {P1}, Yue on the left at the railing, Qing on the "
+            "right with her arm extended, holding out a plain round silk fan with "
+            "a pale bamboo handle toward Yue, Yue's fingers already closing on the "
+            "handle as she takes it, their shoulders turned toward each other, "
+            "their eyes meeting, the dark green lotus pond and willows softly "
+            "blurred behind them, soft overcast morning light on their faces"
         ),
         motion=(
             "the camera whips sideways from a close foreground of lotus leaves and "
-            "settles on their faces, Qing opens the fan and holds it out, Yue takes "
-            "it, a strand of hair lifting across her cheek, Yue speaks softly with "
-            "her lips moving in sync with her Chinese speech, both relaxed"
+            "settles on their faces, Qing extends the round silk fan, Yue takes it "
+            "and holds it against her chest, a strand of hair lifting across her "
+            "cheek, Yue speaks softly with her lips moving in sync with her Chinese "
+            "speech, both relaxed"
         ),
         sound=(
             "the dry whisper of a silk fan opening, silk sleeves brushing, water "
@@ -283,8 +304,9 @@ SHOTS = (
             "at the edges"
         ),
         motion=(
-            "the camera descends slowly toward the bridge, the two women leaning "
-            "on the railing, Qing's pointing hand steady, their reflections "
+            "the camera descends slowly toward the bridge, the two women turn "
+            "their heads away from the camera and look down at the river, Qing's "
+            "pointing hand steady toward the distant Bianhe, their reflections "
             "trembling in the water, lotus leaves drifting, a light breeze moving "
             "their sleeves"
         ),
@@ -306,23 +328,25 @@ SHOTS = (
         refs=("P6",),
         characters=("yue",),
         core=(
-            "Low close shot skimming just above the surface of the lotus pond, the "
-            "same woman Yue from {P1}, her face entering at frame right, a faint "
-            "smile, lotus leaves and tall pale pink blossoms rushing past the lens, "
-            "water beading on the leaves, soft overcast light, the far bank "
-            "dissolved in haze"
+            "Low camera just above the lotus leaves at the edge of the weathered "
+            "wooden bridge, looking up at Yue, the same woman from {P1}, standing "
+            "at the bridge railing and leaning slightly over it, her face and "
+            "shoulders framed among tall pale pink lotus blossoms in the "
+            "foreground, her hands resting on the worn wooden rail, a faint "
+            "smile, soft overcast light, dark water and lotus leaves below, the "
+            "far bank dissolved in haze"
         ),
         motion=(
-            "the camera glides fast and low over the water, leaves and blossoms "
-            "sweeping past, Yue's face slides into frame at the right and turns "
-            "slightly toward the flowers, her faint smile deepening, a petal "
-            "drifting across the foreground"
+            "the camera glides low past lotus leaves and blossoms, then tilts up "
+            "to Yue at the railing, she looks down at the flowers and her faint "
+            "smile deepens, a petal drifting across the foreground, the willow "
+            "branches moving behind her"
         ),
         sound=(
             "lotus leaves and blossoms brushing the water surface, tiny water "
             "drips, a soft breeze. Natural ambience only, no music."
         ),
-        note="唯一的「贴水面」镜头：速度感来自前景荷叶，情绪只给一个浅笑，无台词。",
+        note="低机位从荷叶间仰拍桥上的人；人在栏杆后，不再站进水里。",
     ),
     ProjectShot(
         id="S05",
@@ -332,15 +356,15 @@ SHOTS = (
         height=FRAME_RES[1],
         video_res=FRAME_RES,
         seed=1205,
-        refs=("P3", "P4"),
+        refs=("P3",),
         characters=("yue", "qing"),
         core=(
             "Wide interior of a painted pleasure boat on the lotus pond, the same "
             "two women from {P1}, Yue kneeling at a low wooden table preparing "
             "tea, a celadon teapot and two cups, Qing standing beside a bamboo "
-            "blind and lifting it with one hand, the same lotus pond and willows "
-            "from {P2} sliding past the open window, warm wood, plain silk "
-            "cushions, soft morning light"
+            "blind and lifting it with one hand, the lotus pond and willows "
+            "sliding past the open window, warm wood, plain silk cushions, soft "
+            "morning light"
         ),
         motion=(
             "the camera arcs slowly around the open cabin, Yue pours hot water "
@@ -364,31 +388,31 @@ SHOTS = (
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
-        seed=1206,
+        seed=1220,
         refs=("P5",),
-        characters=("yue", "qing"),
+        characters=(),
         core=(
-            "Large wide shot from the bow of the pleasure boat as it enters the "
-            "main Bianhe channel, the same riverfront market from {P1} spreading "
-            "across the bank, wooden wine houses and tea stalls with weathered "
-            "cloth banners, an arched stone bridge, moored barges and small boats, "
-            "porters and strolling figures in plain Song clothing, willows along "
-            "the stone embankment, Yue and Qing leaning out from the boat's open "
-            "cabin in the foreground, small against the busy bank, soft overcast "
-            "haze"
+            "Extremely wide establishing shot of the same Bianhe riverfront "
+            "market from {P1}, seen from a low wooden boat bow, the dark bow only "
+            "at the bottom edge of the frame, a dense flow of porters, vendors, "
+            "boatmen and strollers along the stone embankment, wooden wine houses "
+            "and tea stalls crowded with celadon, tea cakes, silk and bamboo "
+            "baskets, weathered cloth banners, an arched stone bridge, several "
+            "barges and small boats on the water, willows along the bank, soft "
+            "overcast haze, the market filling most of the frame with a pale sky "
+            "at the top"
         ),
         motion=(
-            "the camera pushes forward over the bow at a steady speed, the market "
-            "opening up across the bank, banners lifting in the breeze, boats and "
-            "figures moving along the waterfront, the two women leaning out to "
-            "look, their sleeves stirring"
+            "the camera pushes forward slowly over the low bow, the crowd and "
+            "boats moving along the waterfront, banners lifting in the breeze, "
+            "the market opening up across the bank, the river water sliding past"
         ),
         sound=(
             "a wide river market ambience, soft distant vendor calls, wooden "
             "stalls, oars and water, footsteps on stone, a low crowd murmur, no "
             "distinct words. Natural ambience only, no music."
         ),
-        note="全片最大的一镜：清明上河图式的横向铺开，繁而不乱；两人只做「看」的动作。",
+        note="全片最大的一镜：从船头铺开汴河市井，繁而不乱；这一镜不拍主角，只留市井。",
     ),
     ProjectShot(
         id="S07A",
@@ -426,15 +450,17 @@ SHOTS = (
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
-        seed=1208,
+        seed=1218,
         refs=("P6",),
         characters=("yue",),
         core=(
             "Medium close tracking shot of Yue walking beside Qing through the "
-            "same market, the same woman from {P1}, her moon-white ruqun and jade "
-            "hairpin soft in the overcast light, she turns her head toward Qing "
-            "off screen right and speaks, the market stalls and banners blurred "
-            "behind her, packed earth underfoot"
+            "same Song market, the same woman from {P1}, her moon-white ruqun and "
+            "jade hairpin soft in the overcast light, she turns her head toward "
+            "Qing off screen right and speaks, behind her the stalls display "
+            "stacked celadon bowls, tea cakes wrapped in paper, bolts of silk, "
+            "bamboo baskets and wine jars, plain weathered cloth banners with "
+            "faint ink brush marks, packed earth underfoot"
         ),
         motion=(
             "the camera tracks alongside Yue as she walks, she turns toward Qing "
@@ -447,38 +473,43 @@ SHOTS = (
             "Yue's voice, close and relaxed, speaking Chinese: '我们去桥上看看。' "
             "Natural ambience only, no music."
         ),
-        note="对切第二刀：月接住目光并给出下一站的提议；台词短，气口比字重要。",
+        note="对切第二刀：月接住目光并给出下一站的提议；背景换成宋式市井道具（陶瓷、茶饼、布匹、酒器）。",
     ),
     ProjectShot(
-        id="S08",
-        title="桥顶航拍 · 宋画收尾",
+        id="S09",
+        title="航拍拉高后拉 · 宋画收尾",
         frames=124,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
-        seed=1209,
-        refs=("P3", "P4"),
-        characters=("yue", "qing"),
+        seed=1210,
+        refs=(),
+        characters=(),
         core=(
-            "High aerial wide shot of the arched stone bridge at the heart of the "
-            "Bianhe riverfront, the same two women from {P1} standing side by side "
-            "at the crest of the bridge, Yue in moon-white and Qing in pale "
-            "celadon, small but clear against the stone, the river market and "
-            "tiled roofs below, willow banks and lotus ponds stretching into the "
-            "distance, the same hazy Song landscape from {P2}, soft overcast "
-            "light, a Song painting panorama"
+            "Extreme high aerial wide shot of an arched stone bridge over the "
+            "Bianhe river in Northern Song Bianjing, two tiny figures, one in "
+            "moon-white and one in pale celadon, standing side by side at the "
+            "crest of the bridge, the river market and low tiled roofs spreading "
+            "along the bank, moored boats on the water, willow banks and lotus "
+            "ponds stretching into the distance, soft morning haze, a Song "
+            "painting panorama with generous negative space"
         ),
         motion=(
-            "the drone rises and pulls back slowly, the two women turning to look "
-            "at each other with quiet smiles, the bridge and market growing smaller "
-            "below, willow branches swaying, mist drifting over the river, the "
+            "the drone rises and pulls back slowly, the bridge and the two tiny "
+            "figures growing smaller below, the river, market roofs and lotus "
+            "ponds opening out to the horizon, mist drifting over the water, the "
             "last of the market sound fading"
         ),
         sound=(
-            "wind over the river, willows rustling, distant market sound slowly "
-            "fading, water, a few birds far away. Natural ambience only, no music."
+            "wind over the river, willows rustling, the distant market sound "
+            "slowly fading, water, a few birds far away"
         ),
-        note="收尾是「减法」：不追动作，只把两个人留在桥顶，让景自己铺开；古琴/箫在成片阶段进来。",
+        music=(
+            "a sparse guqin and xiao melody in a slow pentatonic mode, warm and "
+            "open, rising gently as the camera pulls back, then fading into the "
+            "river haze"
+        ),
+        note="真正的收尾：从桥顶拉成宋画全景；古琴/箫在这里升起来，市井声退。",
     ),
 )
 
@@ -492,8 +523,8 @@ CUTS = (
     ("S05", 107, 96),   # 4.0s
     ("S06", 107, 96),   # 4.0s
     ("S07A", 56, 48),   # 2.0s
-    ("S07B", 56, 48),   # 2.0s
-    ("S08", 124, 120),  # 5.0s
+    ("S07B", 56, 56),   # 2.33s
+    ("S09", 124, 112),  # 4.67s
 )
 
 PROJECT = Project(
@@ -509,6 +540,6 @@ PROJECT = Project(
         "8 个节拍 / 9 段素材 / 30.000s / 16:9 / 24fps。"
         "人物：月（月白襦裙、玉簪）与青（浅青褙子、银钗）。"
         "场景：汴京荷塘柳岸 → 木桥 → 画舫 → 汴河市井 → 拱桥。"
-        "台词四句，全部由 H3 原生音视频联合生成；配乐在成片阶段统一铺。"
+        "台词四句，全部由 H3 原生音视频联合生成；古琴/箫只在 S09 的收尾升起。"
     ),
 )

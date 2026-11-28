@@ -105,6 +105,7 @@ def render(project: project_mod.Project, *, first_frame_plate: bool = False) -> 
         if first_frame_plate:
             core = _first_frame_core(core)
         image_prompt = prompts.compose(core, anamorphic=anamorphic, style=style)
+        image_prompt = prompts.substitute_pictures(image_prompt, len(shot.refs))
         if first_frame_plate:
             texts = clip_mod.compose_clip_prompts(
                 core,
