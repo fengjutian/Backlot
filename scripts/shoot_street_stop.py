@@ -251,13 +251,14 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=56,  # 2.333s -> 2.1s
         seed=2203,
         target=2.1,
-        refs=("P3", "P7"),
+        refs=("P3",),
         note="过肩：左前虚化大叔后脑，中前锐利怀表；8.3s 按表、极速拉焦到远景定格女主",
         core=(
             "Over-the-shoulder close shot from behind the same man from {P1}, his blurred grey-black "
             "hair and the shoulder of his olive cardigan filling the left foreground, his right hand "
-            "holding the open vintage silver pocket watch from {P2} sharply in the centre foreground, "
-            f"{WATCH}, his thumb resting on the crown, the narrow alley soft behind him, "
+            "holding an open vintage silver pocket watch sharply in the centre foreground, a white "
+            "enamel dial, thin black Roman numerals, blued steel hands and a short silver chain, his "
+            "thumb resting on the crown, the narrow alley soft behind him, "
             "and far down the alley the woman in the oatmeal sweater standing with the clear bottle "
             "raised to her lips, small and out of focus, 50mm lens, overcast light"
         ),
@@ -308,12 +309,12 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=39,  # 1.625s -> 1.0s
         seed=2205,
         target=1.0,
-        refs=("P1", "P5"),
+        refs=("P1",),
         note="静止女主侧颜 + 手部极近景：绝对静止",
         core=(
             "Extreme close-up of the same frozen woman from {P1}, "
-            f"{WOMAN}, in profile facing frame left, her head tilted back, the clear plastic bottle "
-            "from {P2} pressed to her lips, her right hand wrapped around it, her left hand raised "
+            f"{WOMAN}, in profile facing frame left, her head tilted back, a clear plastic water bottle "
+            "pressed to her lips, her right hand wrapped around it, her left hand raised "
             "with the small white cap pinched between thumb and index finger, her eyes open and "
             "unblinking, a strand of dark hair suspended across her cheek, the grey alley dissolved "
             "into soft bokeh behind her, 85mm lens, overcast light, a few dust motes hanging in the air"
@@ -361,14 +362,15 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=73,  # 3.042s -> 2.5s
         seed=2207,
         target=2.5,
-        refs=("P3", "P2"),
+        refs=("P3",),
         note="手持贴背跟拍大叔逼近，绕肩切入双人对峙",
         core=(
             "Handheld medium-wide shot from directly behind the same man from {P1}, "
             f"{MAN}, his back and the small hole at his right elbow filling the left-centre "
             "foreground, the olive cardigan and dark trousers mid-stride, the narrow alley "
-            "ahead of him, and the frozen woman from {P2} standing small in the middle "
-            "distance with the bottle at her lips, the grey walls and utility pole receding, 35mm lens"
+            "ahead of him, and a frozen woman in an oatmeal sweater and charcoal trousers standing "
+            "small in the middle distance with a bottle at her lips, the grey walls and utility pole "
+            "receding, 35mm lens"
         ),
         video_prompt=(
             "integrated_multimodal_description: [Shot 4C] Live-action Japanese street-photography "
@@ -388,14 +390,14 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=56,  # 2.333s -> 1.8s
         seed=2208,
         target=1.8,
-        refs=("P3", "P2", "P5"),
+        refs=("P2",),
         note="过肩双人中近景：淡定抽瓶、倒水、丢向井盖；17.4 下切地面",
         core=(
-            "Over-the-shoulder medium two-shot from behind the same man from {P1}, his blurred olive "
-            "shoulder and the back of his head filling the left foreground, the frozen woman from "
-            "{P2} sharp on the right with the clear plastic bottle from {P3} still at her lips, her "
-            "right hand around it, her left hand holding the white cap, the narrow alley "
-            "behind them in soft focus, 50mm lens, overcast light"
+            "Over-the-shoulder medium two-shot, a blurred olive-cardigan shoulder and the back of a "
+            "grey-black-haired man's head filling the left foreground, the frozen woman from {P1} "
+            "sharp on the right with a clear plastic water bottle still at her lips, her right hand "
+            "around it, her left hand holding a small white cap, the narrow alley behind them in soft "
+            "focus, 50mm lens, overcast light"
         ),
         video_prompt=(
             "integrated_multimodal_description: [Shot 5] Live-action Japanese street-photography "
@@ -446,16 +448,18 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=73,  # 3.042s -> 2.7s
         seed=2210,
         target=2.7,
-        refs=("P3", "P2"),
+        refs=("P3",),
         note="贴地超低角双层纵深：大叔捡扁瓶小跑远去，中景女主双脚静止",
         core=(
             "Ultra-low-angle wide shot from asphalt level in the alley: in the left "
-            "foreground the same man from {P1} is bent over, one hand closing on the flattened "
-            "plastic bottle beside the iron grate, his olive cardigan and dark trousers filling the "
-            "left side; in the middle distance the frozen woman from {P2} stands with her white "
-            "sneakers planted on the asphalt, her charcoal trouser cuffs and the bottle missing "
-            "from her hand, her feet absolutely still, the alley receding behind her, 35mm lens, "
-            "deep focus, overcast light"
+            "foreground the same man from {P1} is bent over, one hand closing on a crushed, "
+            "flattened clear plastic bottle beside the iron grate, the bottle crumpled into a flat "
+            "twisted sheet with sharp white creases and a torn pale-blue label, his olive cardigan "
+            "and dark trousers filling the left side; in the middle distance a pair of white leather "
+            "sneakers and charcoal trouser "
+            "cuffs stand planted on the asphalt, the frozen woman's feet absolutely still and the "
+            "bottle missing from her hand, the alley receding behind her, 35mm lens, deep focus, "
+            "overcast light"
         ),
         video_prompt=(
             "integrated_multimodal_description: [Shot 6B] Live-action Japanese street-photography "
@@ -476,15 +480,16 @@ SHOTS: tuple[ShotSpec, ...] = (
         frames=107,  # 4.458s -> 3.5s
         seed=2211,
         target=3.5,
-        refs=("P1", "P2"),
+        refs=("P1",),
         note="镜像低角上摇：时间恢复，女主看空手与白瓶盖，撩发错愕收尾",
         core=(
-            "Low-angle shot from behind the same woman from {P1}, "
-            f"{WOMAN}, standing on the damp asphalt of the alley, her white sneakers and "
-            "charcoal trouser cuffs in the near foreground, her right hand hanging empty at her "
-            "side, her left hand raised with the small white bottle cap pinched between thumb and "
-            "index finger, the bottle gone, the grey walls and utility pole receding ahead of her, "
-            "35mm lens close to the ground, overcast light"
+            "Full-body low-angle shot from behind the same woman from {P1}, "
+            f"{WOMAN}, she stands upright on the damp asphalt of the alley with her knees straight, "
+            "her full height stretching from her white sneakers at the bottom edge of the frame to "
+            "her dark hair near the top edge, her right hand hanging empty at her side, her left "
+            "hand raised at chest height with a small white bottle cap pinched between thumb and "
+            "index finger, the clear bottle is gone, the grey walls and utility pole receding ahead "
+            "of her, 35mm lens close to the ground, overcast light"
         ),
         video_prompt=(
             "integrated_multimodal_description: [Shot 7] Live-action Japanese street-photography "

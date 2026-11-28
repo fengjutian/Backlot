@@ -426,8 +426,8 @@ def compose_music() -> np.ndarray:
     add(buf, 21.6, whoosh(0.5, 0.18), 0.0, 1.0)
     # 疑问动机：A - Bb - E - A（小二度制造荒诞）
     for bt, note, dur in ((22.0, 69, 0.5), (22.45, 70, 0.35), (22.85, 76, 0.35), (23.25, 69, 0.9)):
-        add(buf, bt, music_box(midi(note), dur + 0.4, 0.20), -0.05, 1.0)
-    add(buf, 23.7, pad(chord_notes(45, "m7"), 1.0, 0.06), 0.0, 0.8)
+        add(buf, bt, music_box(midi(note), dur + 0.4, 0.34), -0.05, 1.0)
+    add(buf, 23.7, pad(chord_notes(45, "m7"), 1.0, 0.10), 0.0, 0.8)
     add(buf, 24.55, tick(2200, 0.04, 0.3), 0.0, 1.0)
 
     # 轻微胶底噪声
@@ -472,8 +472,8 @@ def compose_sfx() -> np.ndarray:
     add(buf, 6.45, whoosh(0.35, 0.08), 0.0, 1.0)
 
     # 8.3s 怀表：按表冠 -> 咔哒
-    add(buf, 8.28, watch_click(0.65), 0.0, 1.0)
-    add(buf, 8.30, sub_drop(1.2, 0.28), 0.0, 1.0)
+    add(buf, 8.42, watch_click(0.65), 0.0, 1.0)
+    add(buf, 8.42, sub_drop(0.8, 0.24), 0.0, 1.0)
 
     # 8.5s 冻结：环境硬切，只留高频耳鸣
     add(buf, 8.5, ring(5.0, 6200, 0.05), 0.0, 1.0)
@@ -493,8 +493,8 @@ def compose_sfx() -> np.ndarray:
         add(buf, bt, step, 0.0, 1.0)
 
     # 16.2s 抽瓶：塑料摩擦 + 轻“啵”
-    add(buf, 16.18, plastic_creak(0.30, 0.35), 0.2, 1.0)
-    add(buf, 16.34, tick(900, 0.05, 0.35), 0.2, 1.0)
+    add(buf, 16.45, plastic_creak(0.30, 0.35), 0.2, 1.0)
+    add(buf, 16.62, tick(900, 0.05, 0.35), 0.2, 1.0)
 
     # 17.1s 倒水
     add(buf, 17.08, water_pour(0.75, 0.20), 0.1, 1.0)
@@ -503,12 +503,12 @@ def compose_sfx() -> np.ndarray:
     add(buf, 17.52, bottle_clatter(0.55, 0.55), 0.0, 1.0)
 
     # 18.2s 踩扁：主事件，最响
-    add(buf, 18.18, crunch(0.45, 1.0), 0.0, 1.0)
-    add(buf, 18.18, kick(0.35, 1.0), 0.0, 0.35)
-    add(buf, 18.22, boing(0.45, 0.18), 0.15, 1.0)
+    add(buf, 18.26, crunch(0.45, 1.0), 0.0, 1.0)
+    add(buf, 18.26, kick(0.35, 1.0), 0.0, 0.35)
+    add(buf, 18.30, boing(0.45, 0.18), 0.15, 1.0)
 
     # 18.9-21.1 大叔小跑远去：脚步渐远
-    for i, bt in enumerate((18.95, 19.38, 19.81, 20.24, 20.67, 21.08)):
+    for i, bt in enumerate((19.12, 19.54, 19.96, 20.38, 20.80, 21.10)):
         step = lowpass(noise(0.13, rng), 320) * np.exp(-t_axis(0.13) * 26) * (0.18 - i * 0.022)
         add(buf, bt, step, 0.1 - i * 0.03, 1.0)
 
@@ -581,6 +581,12 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     music = apply_music_gate(compose_music())
     sfx = apply_freeze_gate(compose_sfx())
+    # 冻结瞬间的关键音：环境被切掉，但耳鸣与次低频必须留下
+    freeze = np.zeros((2, N))
+    add(freeze, 8.5, ring(4.5, 6200, 0.035), 0.0, 1.0)
+    add(freeze, 8.5, ring(4.0, 8800, 0.018), 0.15, 1.0)
+    add(freeze, 8.5, sub_drop(0.55, 0.22), 0.0, 1.0)
+    sfx = sfx + freeze
     music = duck(music, sfx)
     mix = music * 0.80 + sfx * 0.95
     peak = float(np.max(np.abs(mix))) or 1.0
