@@ -82,6 +82,9 @@ FRAMES = 192
 IMAGE_SEED = 7701
 VIDEO_SEED = 7711
 
+#: 换装重绘（`--phase refine`）的 seed：换一版衣服就换一个数，产物不会互相覆盖。
+REFINE_SEED = 7805
+
 #: 交付响度。H3 原生音效/人声电平偏低（实测 -42 LUFS 量级），不抬基本听不见。
 TARGET_LUFS = -18.0
 
@@ -151,8 +154,7 @@ LIGHT = (
 #: 按本仓库铁律：**场景描述里不写 no XXX**，H3-Image 无负向提示词路径，
 #: 否定词会把对应概念正向激活（docs/04 §2）。所以这里不写「不要字幕/水印」，
 #: 改用正面约束「画面里唯一的印刷物是墙上的宝丽来」。
-IMAGE_CORE = (
-    "Amateur selfie photograph taken with a phone front camera, held at arm's length: "
+IMAGE_CORE = (    "Amateur selfie photograph taken with a phone front camera, held at arm's length: "
     + LOOK
     + ", sitting cross-legged on the bed, her right arm stretched toward the lens and "
     "entering the frame from the lower-left corner, her right hand just out of frame "
@@ -171,6 +173,258 @@ IMAGE_CORE = (
     "on the wall being the only printed material in the frame, candid vlog snapshot, "
     "one continuous vertical frame"
 )
+
+#: 内搭那一句的原文——`LOOK` / `IMAGE_CORE` 里逐字出现，改版时按这句做替换。
+CAMISOLE_FULL = (
+    "a cream floral camisole with thin shoulder straps, delicate lace trim along the "
+    "neckline and a small white bow at the centre of the chest"
+)
+
+#: 改版：吊带直接贴身穿，肩上只有它自己的细缎带肩带，布料平滑不透。
+#:
+#: 只换这一句、别的一个字不动，是因为 `REFINE_CORE` 会拿**现有首帧**当
+#: `<Picture 1>` 参考图重绘：脸、痣、丸子头、姿势、机位、光线都沿用，
+#: 换的只有衣服——否则等于重新抽一张脸，前面几条片子就白拍了。
+CAMISOLE_BARE = (
+    "a cream floral camisole worn on bare skin with its thin ribbon straps resting "
+    "directly on her shoulders, the fabric smooth and softly draped, delicate lace trim "
+    "along the neckline and a small white bow at the centre of the chest"
+)
+
+#: 换装重绘用的场景描述（配 ``--phase refine``）。
+REFINE_CORE = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_BARE)
+)
+
+#: 第二档改版：领口那件不动，只把**上半身的剪裁**改丰满一点。
+#:
+#: 措辞刻意走「版型」而不是「器官」：`the bodice softly gathered over a fuller bust`
+#: 是服装剪裁的语言，模型会去调胸线、肩带长度和衣料堆叠；写成身体部位反而
+#: 容易把肩膀、锁骨一起画肿，脸也会跟着变。
+#:
+#: `lined and opaque` 是硬约束——布料一旦被画透，整条片子的调性就变了，
+#: 这不是这次要的效果。
+CAMISOLE_BARE_FULL = (
+    "a cream floral camisole worn on bare skin with its thin ribbon straps resting "
+    "directly on her shoulders, the bodice softly gathered over a fuller bust, the "
+    "fabric smooth, lined and opaque, delicate lace trim along the neckline and a small "
+    "white bow at the centre of the chest"
+)
+
+REFINE_CORE_FULL = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_BARE_FULL)
+)
+
+#: `--refine` 的三档：`bare` = 原来的贴身版；`full` = 版型略丰满；`fuller` = 再明显一档。
+REFINE_CORES = {"bare": REFINE_CORE, "full": REFINE_CORE_FULL}
+
+#: 第三档：`full` 在画面上只多了一点点（领口填起来、胸线略低），要再明显一档
+#: 就得把「版型」写实：`noticeably fuller` + `softly rounded` + `the neckline filled
+#: out`。仍然只动剪裁，不动构图和布料透明度。
+CAMISOLE_BARE_FULLER = (
+    "a cream floral camisole worn on bare skin with its thin ribbon straps resting "
+    "directly on her shoulders, the bodice filled out over a noticeably fuller, softly "
+    "rounded bust, the fabric smooth, lined and opaque, delicate lace trim along the "
+    "neckline and a small white bow at the centre of the chest"
+)
+
+REFINE_CORE_FULLER = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_BARE_FULLER)
+)
+
+REFINE_CORES["fuller"] = REFINE_CORE_FULLER
+
+#: 第四档：再满一档，并把面料换成**薄的浅色棉**——想要「轻」的观感，
+#: 但 `fully opaque, lined` 是写死的：薄不等于透。
+#:
+#: 这是这条片子上限。再往上就是裸露，不是版型问题了。
+CAMISOLE_BARE_MAX = (
+    "a cream floral camisole cut close to the body and filled out over a very full, "
+    "softly rounded bust, in a thin light cotton with a fine visible weave, the fabric "
+    "smooth, lined and fully opaque, delicate lace trim along the neckline and a small "
+    "white bow at the centre of the chest"
+)
+
+REFINE_CORE_MAX = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_BARE_MAX)
+)
+
+REFINE_CORES["max"] = REFINE_CORE_MAX
+
+#: `max` 把碎花弄丢了（面料变成素色罗纹）——人物设定里是 **cream floral camisole**，
+#: 所以再来一档：版型保持 `max` 的满，但把「碎花印满整块布」写死两遍。
+CAMISOLE_BARE_MAX_FLORAL = (
+    "a cream camisole with a small delicate floral print covering the whole fabric, cut "
+    "close to the body and filled out over a very full, softly rounded bust, in a thin "
+    "light cotton with a fine visible weave, the fabric smooth, lined and fully opaque, "
+    "delicate lace trim along the neckline and a small white bow at the centre of the "
+    "chest"
+)
+
+REFINE_CORE_MAX_FLORAL = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_BARE_MAX_FLORAL)
+)
+
+REFINE_CORES["max-floral"] = REFINE_CORE_MAX_FLORAL
+
+#: 第五档：不再加码版型，改**面料与光**。
+#:
+#: 要的是「薄、贴、带织纹、边缘透光、主体不露」——三件事各有一句：
+#:
+#: * `very fine thin modal jersey with a visible knit texture`：薄和织纹；
+#: * `cut close and softly clinging`：贴身；
+#: * `lined and fully opaque` + `the front of the bodice stays solid`：主体不露；
+#: * 光交给**轮廓光**：把兔灯放在她左肩后当 rim light，薄布的边才会亮起来——
+#:   这是照明问题，不是布料透明度问题，所以不越线。
+CAMISOLE_MODAL = (
+    "a cream floral camisole in a very fine thin modal jersey with a visible knit "
+    "texture, cut close and softly clinging, the fabric smooth, lined and fully opaque, "
+    "delicate lace trim along the neckline and a small white bow at the centre of the "
+    "chest"
+)
+
+#: 轮廓光的句子，图与视频共用同一份说法。
+RIM_LIGHT = (
+    "the warm bunny lamp behind her left shoulder rim-lighting the edge of the thin "
+    "fabric so the knit glows faintly along her shoulder and the outside of her arm, "
+    "while the front of the bodice stays solid and fully covered"
+)
+
+REFINE_CORE_MODAL = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_MODAL).replace(
+        LIGHT, LIGHT + ", " + RIM_LIGHT,
+    )
+)
+
+REFINE_CORES["modal"] = REFINE_CORE_MODAL
+
+#: `modal` 那一版把吊带画成了**短袖紧身 T**（"cut close and softly clinging" 被理解成
+#: 一件合身针织衫，肩带没了）——人物设定是细吊带，所以这一档把「细肩带 + 裸肩 +
+#: 无袖」写死，再叠薄面料与轮廓光。
+CAMISOLE_MODAL2 = (
+    "a cream floral camisole with two thin ribbon straps and bare shoulders, in a very "
+    "fine thin modal jersey with a visible knit texture, cut close and softly clinging, "
+    "sleeveless with all of her arms and shoulders bare, the fabric smooth, lined and "
+    "fully opaque, delicate lace trim along the neckline and a small white bow at the "
+    "centre of the chest"
+)
+
+REFINE_CORE_MODAL2 = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_MODAL2).replace(
+        LIGHT, LIGHT + ", " + RIM_LIGHT,
+    )
+)
+
+REFINE_CORES["modal2"] = REFINE_CORE_MODAL2
+#: `modal2` 面料对了，但碎花又没了。这一档把碎花写两遍、位置也交代清楚，
+#: 其余（薄莫代尔、贴身、无袖、轮廓光）逐字不动。
+CAMISOLE_MODAL3 = (
+    "a cream camisole printed all over with a small dense floral pattern, the print "
+    "covering the whole fabric including the bodice, with two thin ribbon straps and "
+    "bare shoulders, in a very fine thin modal jersey with a visible knit texture, cut "
+    "close and softly clinging, sleeveless with all of her arms and shoulders bare, the "
+    "fabric smooth, lined and fully opaque, delicate lace trim along the neckline and a "
+    "small white bow at the centre of the chest"
+)
+
+REFINE_CORE_MODAL3 = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_MODAL3).replace(
+        LIGHT, LIGHT + ", " + RIM_LIGHT,
+    )
+)
+
+REFINE_CORES["modal3"] = REFINE_CORE_MODAL3
+#: `modal3` 的皮肤上全是黑点——碎花的小黑点「漏」到脖子、锁骨、肩膀上了。
+#:
+#: 两个原因叠加：① 碎花就是密集小黑点，模型把图案纹理铺到了皮肤上；
+#: ② 这一版是 c1→c2→m→m2→m3 一路 refine 过来的，每过一遍都会攒一点噪点。
+#:
+#: 所以这一档**回到最初那张干净首帧**重新开一条链（不是从 m3 再 refine），
+#: 并显式写死「印花只在布上、皮肤干净均匀」。
+CAMISOLE_MODAL_CLEAN = (
+    "a cream camisole printed all over with a small soft floral pattern, the print "
+    "sitting on the fabric only, with two thin ribbon straps and bare shoulders, in a "
+    "very fine thin modal jersey with a visible knit texture, cut close and softly "
+    "clinging, sleeveless with all of her arms and shoulders bare, the fabric smooth, "
+    "lined and fully opaque, worn directly on her skin, delicate lace trim along the "
+    "neckline and a small white bow at the centre of the chest"
+)
+
+#: 皮肤这几句是这次的重点：**干净、均匀、有光**，只留右脸颊那颗痣。
+CLEAN_SKIN = (
+    "her skin is clean, even and smooth on her face, neck, chest and shoulders, with a "
+    "soft natural glow and only the one small mole on her right cheek"
+)
+
+REFINE_CORE_MODAL_CLEAN = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_MODAL_CLEAN).replace(
+        "fair skin with a natural pink blush high on the cheekbones and visible fine "
+        "skin texture",
+        "fair skin with a natural pink blush high on the cheekbones, " + CLEAN_SKIN,
+    ).replace(
+        LIGHT, LIGHT + ", " + RIM_LIGHT,
+    )
+)
+
+REFINE_CORES["modal-clean"] = REFINE_CORE_MODAL_CLEAN
+#: `modal-clean` 皮肤干净了，但两条新毛病：右臂上被画出一只**薄纱袖**（「fine
+#: modal」把袖子画透了），版型也退回平胸。这一档针对性收紧：
+#:
+#: * 袖子：`sleeveless ... both arms completely bare, no sleeves of any kind`
+#:   （「薄纱」靠 `matte, solid, full coverage` 压）；
+#: * 版型：把`filled out over a fuller bust` 写回来；
+#: * 皮肤与碎花沿用上一档的干净写法。
+CAMISOLE_MODAL_CLEAN2 = (
+    "a cream camisole printed all over with a small soft floral pattern, the print "
+    "sitting on the fabric only, with two thin ribbon straps, sleeveless, both shoulders "
+    "and both arms completely bare with no sleeves of any kind, the bodice filled out "
+    "over a fuller bust, in a fine thin ribbed modal knit with a visible knit texture, "
+    "cut close and softly clinging, the fabric matte, solid, lined and fully opaque, "
+    "delicate lace trim along the neckline and a small white bow at the centre of the "
+    "chest"
+)
+
+REFINE_CORE_MODAL_CLEAN2 = (
+    "The same young woman as {P1} — the same face, the same small mole on her right "
+    "cheek, the same loose high bun with wispy see-through bangs, the same pose, the "
+    "same framing, the same bedroom and the same warm lamp light — "
+    + IMAGE_CORE.replace(CAMISOLE_FULL, CAMISOLE_MODAL_CLEAN2).replace(
+        "fair skin with a natural pink blush high on the cheekbones and visible fine "
+        "skin texture",
+        "fair skin with a natural pink blush high on the cheekbones, " + CLEAN_SKIN,
+    ).replace(
+        LIGHT, LIGHT + ", " + RIM_LIGHT,
+    )
+)
+
+REFINE_CORES["modal-clean2"] = REFINE_CORE_MODAL_CLEAN2
 
 #: 视频提示词：三段式结构化字段（H3 Video 会把后两段当字段解析，原生音效即来自此）。
 #:
@@ -258,6 +512,102 @@ VIDEO_PROMPT_NATURAL = (
 #: 提示词版本表：`--prompt v2` 用放慢的那一版。
 VIDEO_PROMPTS = {"v1": VIDEO_PROMPT, "v2": VIDEO_PROMPT_NATURAL}
 
+#: 第三版：v2 的「放慢」在 192 帧上被证明没用——两版都是 4.62 字/秒。
+#:
+#: 原因不在形容词，在**秒数**：34 个汉字按自然口播 4.5–4.8 字/秒就是要 7 秒多，
+#: 模型会把台词硬塞进 8 秒里，于是每个字都被压紧。所以 v3 做两件事：
+#:
+#: 1. **给更多秒**：配 `--frames 209`（= 8.708 s），台词有了伸展空间；
+#: 2. **把台词铺满整条**：明确「第一个画面就开口、最后一个字落在片尾」，
+#:    否则模型会花前半秒笑、后半秒收，白白浪费掉能用来放慢的时间。
+VIDEO_PROMPT_SLOW = (
+    VIDEO_PROMPT_NATURAL
+    .replace(
+        "She is relaxed and unhurried: she smiles warmly at the lens, lifts her open left "
+        "hand and gives one slow easy wave, the thin white scrunchie on her wrist barely "
+        "moving, and her lips move as she chats calmly, taking her time.",
+        "She is relaxed and unhurried, and she starts talking the moment the clip begins: "
+        "she smiles warmly at the lens, lifts her open left hand and gives one slow easy "
+        "wave, the thin white scrunchie on her wrist barely moving, and her lips move as "
+        "she chats calmly, taking her time, in short relaxed phrases with a clear beat "
+        "between each one.",
+    )
+    .replace(
+        "She finishes by tilting her head, letting her lips close into a warm smile, and "
+        "giving one small slow nod.",
+        "Her last words land at the very end of the clip, the final word drawn out warm "
+        "and soft, and she tilts her head as her lips close into a smile.",
+    )
+    .replace(
+        "a sweet warm young female voice speaking Chinese at a "
+        "relaxed, unhurried, conversational pace, taking her time with the words, with "
+        "little natural pauses between the phrases, a soft breath before the last "
+        "question, never rushed, close and intimate like a phone selfie video: ",
+        "a sweet warm young female voice speaking Chinese slowly and softly, "
+        "in short relaxed phrases with a clear beat between each one, taking her time, "
+        "the words gently drawn out, a soft breath before the last question, never "
+        "rushed, close and intimate like a phone selfie video: ",
+    )
+)
+
+VIDEO_PROMPTS["v3"] = VIDEO_PROMPT_SLOW
+
+#: 第四版：v3 的语速对了（4.01 字/秒、3 处停顿），但机位漂——4–5 s 画面压下去、
+#: 天花板吸顶灯入画，抽帧一看就是换了个构图。209 帧比 192 帧多 0.7 秒，漂移
+#: 也就多攒了 0.7 秒。所以 v4 只改一件事：**把构图钉住**，别的逐字不动。
+#:
+#: 注意这不是把 handheld 关掉——`slight handheld sway` 留着，但明确写
+#: 「主体始终在画面中央、画面不上下漂」，因为 8 GB 卡上一镜到底没有任何
+#: 二次构图的余地，漂出去就回不来。
+VIDEO_PROMPT_SLOW_STEADY = (
+    VIDEO_PROMPT_SLOW
+    .replace(
+        "The frame sways gently with her breathing and shakes with "
+        "a small handheld amplitude, one continuous take, one camera position, no cuts.",
+        "The camera holds the same framing at arm's length for the whole shot, her face "
+        "staying centred in the upper middle of the frame, the frame only swaying gently "
+        "with her breathing at a small amplitude, no reframing and no tilt up or down, "
+        "one continuous take, one camera position, no cuts.",
+    )
+    .replace(
+        "The camera pushes in very slightly "
+        "during the last two seconds.",
+        "The framing stays exactly where it is "
+        "until the last frame.",
+    )
+)
+
+VIDEO_PROMPTS["v4"] = VIDEO_PROMPT_SLOW_STEADY
+
+#: 第五版：v4 + **薄布轮廓光**。
+#:
+#: 画面段的照明句子是唯一的差别：把「evne on her face」那盏灯再加一个作用——
+#: 从左肩后方给薄布勾一道边。只勾边、不勾正面，所以不会把衣服画透。
+VIDEO_PROMPT_MODAL = VIDEO_PROMPT_SLOW_STEADY.replace(
+    "the warm lamp glow and a soft ceiling "
+    "light even on her face with a gentle shadow under her chin and the background "
+    "staying slightly soft.",
+    "the warm lamp glow and a soft ceiling light even on her face with a gentle shadow "
+    "under her chin and the background staying slightly soft, the bunny lamp behind her "
+    "left shoulder rim-lighting the edge of her thin modal camisole so the knit glows "
+    "faintly along her shoulder while the front of the bodice stays solid.",
+)
+
+VIDEO_PROMPTS["v5"] = VIDEO_PROMPT_MODAL
+#: 第六版：v5 + **皮肤干净 + 焦点锐**。
+#:
+#: 前几版画面里脖子、锁骨、肩膀上一片小黑点，那是碎花的小点在皮肤上「长」出来了，
+#: 视频段又把它放大。两句对症的话：皮肤整条保持干净均匀、印花留在布上；
+#: 再加一句 `crisp and sharp` 把软糊压一压。
+VIDEO_PROMPT_CLEAN = VIDEO_PROMPT_MODAL.replace(
+    "one continuous take, one camera position, no cuts.",
+    "her skin stays clean and even across the whole shot, the floral print stays on the "
+    "fabric, and the image stays crisp and sharp with her face in focus, one continuous "
+    "take, one camera position, no cuts.",
+)
+
+VIDEO_PROMPTS["v6"] = VIDEO_PROMPT_CLEAN
+
 # --------------------------------------------------------------------------
 # 跑
 # --------------------------------------------------------------------------
@@ -281,16 +631,21 @@ def run_phase(
     image_seed: int = IMAGE_SEED,
     video_seed: int = VIDEO_SEED,
     prompt_key: str = "v1",
+    frames: int = FRAMES,
+    refine_key: str = "bare",
+    refine_seed: int = REFINE_SEED,
+    ref_path: str | None = None,
+    res: tuple[int, int] = RES,
 ) -> int:
     """跑一个阶段。返回进程退出码。"""
     client = ComfyClient(settings.server)
     common = dict(
         core=IMAGE_CORE,
         name=name,
-        frames=FRAMES,
-        width=RES[0],
-        height=RES[1],
-        video_res=RES,
+        frames=frames,
+        width=res[0],
+        height=res[1],
+        video_res=res,
         video_prompt=VIDEO_PROMPTS[prompt_key],
         style=STYLE,
         normalize_lufs=TARGET_LUFS,
@@ -300,7 +655,7 @@ def run_phase(
     )
 
     if phase == "image":
-        _log(f"阶段一：首帧图 <Picture 1>  {RES[0]}×{RES[1]}  seed {image_seed}  name {name}")
+        _log(f"阶段一：首帧图 <Picture 1>  {res[0]}×{res[1]}  seed {image_seed}  name {name}")
         result = clip_mod.run_clip(
             client, settings, **common, seed=image_seed,
             image_only=True,
@@ -313,8 +668,39 @@ def run_phase(
         _log(f"完成：{result.image}  ({result.seconds:.1f}s)")
         return 0
 
+    if phase == "refine":
+        # 换装重绘：拿一张现有首帧当 <Picture 1>，只改衣服那一句。
+        ref = Path(ref_path) if ref_path else settings.clips_dir / f"{NAME}.png"
+        if not ref.is_file():
+            _log(f"找不到参考首帧：{ref}")
+            return 1
+        _log(
+            f"换装重绘（{refine_key}）  {res[0]}×{res[1]}  seed {refine_seed}  "
+            f"name {name}  ref {ref.name}"
+        )
+        result = clip_mod.run_clip(
+            client, settings,
+            core=REFINE_CORES[refine_key],
+            name=name,
+            refs=(ref,),
+            frames=frames,
+            width=res[0],
+            height=res[1],
+            video_res=res,
+            style=STYLE,
+            seed=refine_seed,
+            image_only=True,
+            guard=True,
+            log=_log,
+        )
+        if not result.ok:
+            _log(f"失败：{result.detail}")
+            return 1
+        _log(f"完成：{result.image}  ({result.seconds:.1f}s)")
+        return 0
+
     if phase == "video":
-        _log(f"阶段二：图生视频  {FRAMES} 帧 = {FRAMES / 24:.3f}s  seed {video_seed}  name {name}")
+        _log(f"阶段二：图生视频  {frames} 帧 = {frames / 24:.3f}s  seed {video_seed}  name {name}")
         result = clip_mod.run_clip(
             client, settings, **common, seed=video_seed,
             skip_image=True,
@@ -358,7 +744,7 @@ def deliver(settings: Settings, *, name: str = NAME) -> int:
     run([
         exe, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(src),
-        "-vf", "scale=1080:1920:flags=lanczos",
+        "-vf", "scale=1080:1920:flags=lanczos,unsharp=5:5:0.5:5:5:0.0",
         "-c:v", "libx264", "-preset", "slow", "-crf", "18",
         "-pix_fmt", "yuv420p", "-profile:v", "high",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
@@ -374,9 +760,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="自拍 vlog · 小兔子灯（8 秒 / 9:16）")
     parser.add_argument(
         "--phase",
-        choices=("image", "video", "deliver", "all"),
+        choices=("image", "refine", "video", "deliver", "all"),
         default="all",
-        help="image=只出首帧图；video=只出视频；deliver=上采样；all=一条龙",
+        help="image=只出首帧图；refine=换装重绘首帧；video=只出视频；deliver=上采样；all=一条龙",
     )
     parser.add_argument("--name", default=NAME, help="片段名（试 seed 时用不同名字，别互相覆盖）")
     parser.add_argument("--image-seed", type=int, default=IMAGE_SEED, dest="image_seed",
@@ -384,10 +770,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--video-seed", type=int, default=VIDEO_SEED, dest="video_seed",
                         help="视频 seed（视频噪声实际是 seed+1000）")
     parser.add_argument(
-        "--prompt", choices=("v1", "v2"), default="v1", dest="prompt",
-        help="视频提示词版本：v1=第一版（快）；v2=放慢、加停顿的自然版",
+        "--prompt", choices=("v1", "v2", "v3", "v4", "v5", "v6"), default="v1", dest="prompt",
+        help="视频提示词版本：v1=快；v2=放慢措辞；v3=v2+铺满整条；v4=v3+钉住构图",
     )
+    parser.add_argument("--frames", type=int, default=FRAMES,
+                        help=f"视频帧数，必须落在 17k+5 网格（默认 {FRAMES} = 8.000s）")
+    parser.add_argument(
+        "--refine", choices=("bare", "full", "fuller", "max", "max-floral", "modal", "modal2", "modal3", "modal-clean", "modal-clean2"), default="bare", dest="refine",
+        help="refine 阶段用哪一档：bare=贴身版；full=版型更丰满",
+    )
+    parser.add_argument("--refine-seed", type=int, default=REFINE_SEED, dest="refine_seed",
+                        help="换装重绘的 seed（每改一版换一个数，产物不互相覆盖）")
+    parser.add_argument("--res", default=None,
+                        help="首帧与视频分辨率 WxH（默认 576x1024；宽高都要是 32 的倍数）")
+    parser.add_argument("--ref", default=None, dest="ref_path",
+                        help="refine 阶段拿哪张图当 <Picture 1>（默认工作目录里的正式首帧）")
     args = parser.parse_args(argv)
+    if args.res:
+        w_str, _, h_str = args.res.lower().partition("x")
+        res = (int(w_str), int(h_str))
+        for _v in res:
+            if _v % 32:
+                parser.error(f"--res 的宽高必须是 32 的倍数，得到 {args.res}")
+    else:
+        res = RES
 
     settings = _settings()
     started = time.time()
@@ -396,7 +802,9 @@ def main(argv: list[str] | None = None) -> int:
             code = run_phase(
                 settings, phase,
                 name=args.name, image_seed=args.image_seed, video_seed=args.video_seed,
-                prompt_key=args.prompt,
+                prompt_key=args.prompt, frames=args.frames,
+                refine_key=args.refine, refine_seed=args.refine_seed,
+                ref_path=args.ref_path, res=res,
             )
             if code:
                 return code
@@ -404,7 +812,9 @@ def main(argv: list[str] | None = None) -> int:
         code = run_phase(
             settings, args.phase,
             name=args.name, image_seed=args.image_seed, video_seed=args.video_seed,
-            prompt_key=args.prompt,
+            prompt_key=args.prompt, frames=args.frames,
+            refine_key=args.refine, refine_seed=args.refine_seed,
+            ref_path=args.ref_path, res=res,
         )
         if code:
             return code
