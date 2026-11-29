@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """《娘子，我爱你》30 秒成片装配：5 段素材 -> 1920×1080 / 16:9 / 24fps / 30.000s。
 
-生成端是 1024×576 / 24fps，5 段合计 790 帧（32.917s）。成片要 720 帧整
-（30.000s），所以整条时间线统一压 790/720 = 1.09722×；音、画同速率，
-口型同步一个音节都不动。24 秒固定镜头由 S01A–S01D 四段末帧接力，
-6 秒过肩推镜是 S02；硬切落在 S01D 末尾 B 的凝视上。
+两个镜头分别卡时长：
+* 镜头一（S01A–S01D，固定双人中景）：素材 683 帧 -> 576 帧 / 24.000s；
+* 镜头二（S02，过肩推镜）：素材 175 帧 -> 144 帧 / 6.000s。
 
-声音：逐段解码 48 kHz PCM → 逐段轻对齐（±4 dB）→ 拼接 → atempo 同速率
-→ 整体到 -19.5 LUFS → 峰值限到 -1.5 dBFS。全片无配乐。
+S01 四段全部使用，S01A→S01B 的第一帧就是 S01A 的末帧，切点无缝；B 开口前
+那 1.5 秒的停顿保留下来，读成她边嚼边不理会他。两个镜头各自统一时间压缩
+（音、画同速率），所以口型同步不受影响。
+
+声音：逐段解码 48 kHz PCM -> 逐段轻对齐（±4 dB）-> 分组拼接 -> 分组
+atempo -> 合成 -> 整体到 -19.5 LUFS -> 峰值限到 -1.5 dBFS。全片无配乐。
 
 用法::
 
@@ -37,20 +40,21 @@ CLIPS = ROOT / "work" / "clip" / "tavern"
 TMP = ROOT / "work" / "edit" / "tavern"
 DEFAULT_OUT = ROOT / "work" / "film" / "娘子我爱你_30s_1080p.mp4"
 FPS = 24
-TOTAL_FRAMES = 720
 SR = 48000
 
-#: 五段素材的顺序与生成帧数。S01A–S01D 是同一个固定机位，末帧接力；
-#: S02 换过肩机位。总和 790 帧 = 32.917s。
-SHOTS: tuple[tuple[str, int], ...] = (
-    ("S01A", 226),
-    ("S01B", 141),
-    ("S01C", 141),
-    ("S01D", 124),
-    ("S02", 158),
+#: (镜 id, 入帧, 出帧)。四段全部使用，S01B 的第一帧就是 S01A 的末帧。
+SHOTS: tuple[tuple[str, int, int], ...] = (
+    ("S01A", 0, 226),
+    ("S01B", 0, 141),
+    ("S01C", 0, 158),
+    ("S01D", 0, 158),
+    ("S02", 0, 175),
 )
-SOURCE_FRAMES = sum(frames for _, frames in SHOTS)
-TIME_SCALE = SOURCE_FRAMES / TOTAL_FRAMES
+SHOT1 = SHOTS[:4]
+SHOT2 = SHOTS[4:]
+TARGET1 = 576   # 24.000s
+TARGET2 = 144   # 6.000s
+TOTAL_FRAMES = TARGET1 + TARGET2
 
 SHOT_LUFS = -20.0
 GAIN_RANGE = (-4.0, 4.0)
@@ -110,26 +114,63 @@ def write_wav(path: Path, data: np.ndarray) -> None:
     handle.close()
 
 
-def check_sources(exe: str) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for shot_id, want in SHOTS:
+def source_frames(group: tuple[tuple[str, int, int], ...]) -> int:
+    return sum(end - start for _, start, end in group)
+
+
+def check_sources(exe: str) -> None:
+    for shot_id, start, end in SHOTS:
         src = clip_path(shot_id)
         if not src.is_file():
             raise SystemExit(f"缺素材：{src}")
         have = probe_frames(src, exe)
-        if have != want:
-            raise SystemExit(f"{shot_id} 帧数 {have} != 预期 {want}")
-        counts[shot_id] = have
-    if sum(counts.values()) != SOURCE_FRAMES:
-        raise SystemExit("素材总帧数与 SHOTS 表不一致")
-    return counts
+        if have < end:
+            raise SystemExit(f"{shot_id} 只有 {have} 帧，需要到 {end}")
+        print(f"  {shot_id}: {have} 帧，用 {start}..{end}（{end - start} 帧）")
 
 
-def build_audio(exe: str, log=print) -> Path:
-    """逐段轻对齐 -> 拼接 -> 统一时压 -> 母带。"""
-    TMP.mkdir(parents=True, exist_ok=True)
+def _tavern_bed(exe: str, seconds: float, level: float = 0.012) -> np.ndarray:
+    """从 S01B 开头（B 还没开口）取一段酒楼底噪，循环成 seconds 长的床。
+
+    S02 的原生音轨在巴掌前几乎是数字静音；硬切过去会像突然关掉大堂。
+    用同一场戏、同一张桌的底噪补一层，只铺在 S02 开头，不碰对白。
+    """
+    src = clip_path("S01B")
+    wav = TMP / "bed_src.wav"
+    subprocess.run(
+        [exe, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(src), "-vn", "-ac", "2", "-ar", str(SR),
+         "-c:a", "pcm_s16le", str(wav)],
+        check=True,
+    )
+    data = read_wav(wav)
+    a, b = int(0.20 * SR), int(1.60 * SR)
+    seed = data[a:b].copy()
+    need = int(seconds * SR)
+    fade = int(0.06 * SR)
+    hop = max(1, len(seed) - fade)
+    bed = np.zeros((need, seed.shape[1]), dtype=np.float32)
+    pos = 0
+    while pos < need:
+        chunk = seed.copy()
+        chunk[:fade] *= np.linspace(0, 1, fade)[:, None]
+        chunk[-fade:] *= np.linspace(1, 0, fade)[:, None]
+        end = min(pos + len(chunk), need)
+        bed[pos:end] += chunk[:end - pos]
+        pos += hop
+    bed *= level / max(1e-6, float(np.sqrt((bed ** 2).mean())))
+    n_in, n_out = int(0.05 * SR), int(0.30 * SR)
+    bed[:n_in] *= np.linspace(0, 1, n_in)[:, None]
+    bed[-n_out:] *= np.linspace(1, 0, n_out)[:, None]
+    return bed
+
+
+def build_group_audio(
+    exe: str, group: tuple[tuple[str, int, int], ...],
+    target_frames: int, label: str, log=print,
+) -> np.ndarray:
     pieces, gains = [], {}
-    for shot_id, _frames in SHOTS:
+    for shot_id, start, end in group:
         src = clip_path(shot_id)
         raw = TMP / f"{shot_id}.48k.wav"
         subprocess.run(
@@ -139,58 +180,72 @@ def build_audio(exe: str, log=print) -> Path:
             check=True,
         )
         data = read_wav(raw)
+        a = int(round(start / FPS * SR))
+        b = int(round(end / FPS * SR))
+        seg = data[a:b].copy()
+        if shot_id == "S02":
+            bed = _tavern_bed(exe, min(2.4, len(seg) / SR))
+            seg[:len(bed)] += bed
+            log("  S02: 补一层酒楼底噪（0–2.4s）")
         # 切点 8 ms 微淡：AAC 硬切容易爆音；台词离切点 ≥ 80 ms 不会被吃掉。
         fade = int(0.008 * SR)
-        if len(data) > 2 * fade:
-            data[:fade] *= np.linspace(0, 1, fade)[:, None]
-            data[-fade:] *= np.linspace(1, 0, fade)[:, None]
+        if len(seg) > 2 * fade:
+            seg[:fade] *= np.linspace(0, 1, fade)[:, None]
+            seg[-fade:] *= np.linspace(1, 0, fade)[:, None]
         seg_wav = TMP / f"{shot_id}.seg.wav"
-        write_wav(seg_wav, data)
+        write_wav(seg_wav, seg)
         loud = measure_lufs(seg_wav, exe)
         gain_db = float(np.clip(SHOT_LUFS - loud, *GAIN_RANGE))
         gains[shot_id] = (round(loud, 2), round(gain_db, 2))
-        pieces.append(data * (10 ** (gain_db / 20.0)))
+        pieces.append(seg * (10 ** (gain_db / 20.0)))
         log(f"  {shot_id}: I={loud:6.2f} LUFS -> {gain_db:+5.2f} dB")
 
     audio = np.concatenate(pieces, axis=0)
-    concat_wav = TMP / "concat_48k.wav"
+    concat_wav = TMP / f"{label}_concat.wav"
     write_wav(concat_wav, audio)
 
-    # 音画同速率：790 帧素材 -> 720 帧成片。
-    sped = TMP / "concat_sped.wav"
+    scale = source_frames(group) / target_frames
+    sped = TMP / f"{label}_sped.wav"
     subprocess.run(
         [exe, "-y", "-hide_banner", "-loglevel", "error",
-         "-i", str(concat_wav), "-filter:a", f"atempo={TIME_SCALE:.6f}",
+         "-i", str(concat_wav), "-filter:a", f"atempo={scale:.6f}",
          "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(sped)],
         check=True,
     )
-
     data = read_wav(sped)
-    target = TOTAL_FRAMES / FPS
-    target_samples = int(round(target * SR))
-    if len(data) < target_samples:
-        data = np.pad(data, ((0, target_samples - len(data)), (0, 0)))
-    data = data[:target_samples]
+    want = int(round(target_frames / FPS * SR))
+    if len(data) < want:
+        data = np.pad(data, ((0, want - len(data)), (0, 0)))
+    return data[:want]
 
-    mix_lufs = measure_lufs(sped, exe)
-    master = float(np.clip(MASTER_LUFS - mix_lufs, -6.0, 6.0))
-    data = data * (10 ** (master / 20.0))
-    # 头 12 ms / 尾 250 ms 防爆音；不在台词中间做淡出。
-    n_in, n_out = int(0.012 * SR), int(0.250 * SR)
-    data[:n_in] *= np.linspace(0, 1, n_in)[:, None]
-    data[-n_out:] *= np.linspace(1, 0, n_out)[:, None]
-    peak = float(np.max(np.abs(data)))
-    if peak > TRUE_PEAK:
-        data *= TRUE_PEAK / peak
+
+def build_audio(exe: str, log=print) -> Path:
+    TMP.mkdir(parents=True, exist_ok=True)
+    a1 = build_group_audio(exe, SHOT1, TARGET1, "shot1", log=log)
+    a2 = build_group_audio(exe, SHOT2, TARGET2, "shot2", log=log)
+    data = np.concatenate([a1, a2], axis=0)
+
+    mix_wav = TMP / "mix.wav"
+    write_wav(mix_wav, data)
+    mix_lufs = measure_lufs(mix_wav, exe)
     out_wav = TMP / "final.wav"
-    write_wav(out_wav, data)
-    log(f"  混音 {mix_lufs:.2f} LUFS -> 母带 {master:+.2f} dB；峰值 {peak:.3f}")
+    subprocess.run(
+        [exe, "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(mix_wav),
+         "-af", f"loudnorm=I={MASTER_LUFS}:TP=-1.5:LRA=11",
+         "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
+        check=True,
+    )
+    final_lufs = measure_lufs(out_wav, exe)
+    log(f"  混音 {mix_lufs:.2f} LUFS -> 母带 {final_lufs:.2f} LUFS")
     return out_wav
 
 
 def grade_chain() -> str:
     """宋式日光 · 茶褐 + 靛青的胶片链（逐字定死，可复现）。"""
     return (
+        # 0) 补一帧尾巴：fps 重采样会把最后一帧卡在边界外，补 1 秒克隆再截 720 帧
+        "tpad=stop_mode=clone:stop_duration=1,"
         # 1) 窗光 halation：很轻的一层 screen，只给高光晕
         "split[g0][g1];"
         "[g1]gblur=sigma=18,eq=brightness=0.04[gl];"
@@ -205,7 +260,7 @@ def grade_chain() -> str:
         "vignette=PI/6,"
         "noise=alls=3:allf=t,"
         "fade=t=in:st=0:d=0.12,"
-        f"fade=t=out:st={TOTAL_FRAMES / FPS - 0.30:.3f}:d=0.30,"
+        f"fade=t=out:st={TOTAL_FRAMES / FPS - 0.08:.3f}:d=0.08,"
         "format=yuv420p"
     )
 
@@ -213,16 +268,20 @@ def grade_chain() -> str:
 def build_command(exe: str, audio: Path, out: Path, crf: int) -> list[str]:
     inputs: list[str] = []
     filters: list[str] = []
-    for index, (shot_id, frames) in enumerate(SHOTS):
+    for index, (shot_id, start, end) in enumerate(SHOTS):
         inputs += ["-i", str(clip_path(shot_id))]
         filters.append(
-            f"[{index}:v]trim=end_frame={frames},setpts=PTS-STARTPTS,fps={FPS}[v{index}]"
+            f"[{index}:v]trim=start_frame={start}:end_frame={end},"
+            f"setpts=PTS-STARTPTS,fps={FPS}[v{index}]"
         )
-    concat_in = "".join(f"[v{i}]" for i in range(len(SHOTS)))
+    s1 = source_frames(SHOT1) / TARGET1
+    s2 = source_frames(SHOT2) / TARGET2
     filters.append(
-        f"{concat_in}concat=n={len(SHOTS)}:v=1:a=0[vcat];"
-        f"[vcat]setpts=(PTS-STARTPTS)/{TIME_SCALE:.6f},fps={FPS},"
-        f"{grade_chain()}[vout]"
+        "[v0][v1][v2][v3]concat=n=4:v=1:a=0[g1cat];"
+        f"[g1cat]setpts=(PTS-STARTPTS)/{s1:.6f},fps={FPS}[g1];"
+        f"[v4]setpts=(PTS-STARTPTS)/{s2:.6f},fps={FPS}[g2];"
+        "[g1][g2]concat=n=2:v=1:a=0[vcat];"
+        f"[vcat]{grade_chain()}[vout]"
     )
     return [
         exe, "-y", "-hide_banner", "-loglevel", "warning",
@@ -236,7 +295,6 @@ def build_command(exe: str, audio: Path, out: Path, crf: int) -> list[str]:
         "-r", str(FPS), "-frames:v", str(TOTAL_FRAMES),
         "-c:a", "aac", "-b:a", "320k", "-ar", str(SR), "-ac", "2",
         "-movflags", "+faststart",
-        "-t", f"{TOTAL_FRAMES / FPS:.3f}",
         str(out),
     ]
 
@@ -245,12 +303,12 @@ def make_stills(exe: str, out: Path) -> None:
     poster = out.with_name("娘子我爱你_海报帧.png")
     slap = out.with_name("娘子我爱你_巴掌帧.png")
     subprocess.run(
-        [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", "0.80",
+        [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", "2.80",
          "-i", str(out), "-frames:v", "1", str(poster)],
         check=True,
     )
     subprocess.run(
-        [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", "24.25",
+        [exe, "-y", "-hide_banner", "-loglevel", "error", "-ss", "24.85",
          "-i", str(out), "-frames:v", "1", str(slap)],
         check=True,
     )
@@ -268,20 +326,15 @@ def main(argv: list[str] | None = None) -> int:
 
     exe = ffmpeg()
     if args.probe:
-        for shot_id, want in SHOTS:
-            src = clip_path(shot_id)
-            if not src.is_file():
-                print(f"{shot_id}: 缺素材")
-                continue
-            have = probe_frames(src, exe)
-            print(f"{shot_id}: {have} 帧（{have / FPS:.3f}s）; 预期 {want}")
-        print(f"合计 {SOURCE_FRAMES} 帧 -> 压 {TIME_SCALE:.6f}× -> {TOTAL_FRAMES} 帧")
+        check_sources(exe)
+        print(f"镜头一 {source_frames(SHOT1)} 帧 -> {TARGET1} 帧；"
+              f"镜头二 {source_frames(SHOT2)} 帧 -> {TARGET2} 帧")
         return 0
 
     check_sources(exe)
     print(
-        f"素材 {SOURCE_FRAMES} 帧（{SOURCE_FRAMES / FPS:.3f}s）"
-        f" -> 压 {TIME_SCALE:.6f}× -> {TOTAL_FRAMES} 帧 / {TOTAL_FRAMES / FPS:.3f}s"
+        f"镜头一 {source_frames(SHOT1)} 帧 -> {TARGET1} 帧 / 24.000s；"
+        f"镜头二 {source_frames(SHOT2)} 帧 -> {TARGET2} 帧 / 6.000s"
     )
     audio = build_audio(exe)
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -166,15 +166,14 @@ S01B_PROMPT = (
     "line, the lens distance and the size of the background stay constant from "
     "the first frame to the last, both upper bodies and the tabletop stay fully "
     "visible, and the two actors move inside this fixed frame. The wife, on frame "
-    "right, keeps her eyes on her bowl, picks food into it and says slowly and "
-    "coolly: 「我们做夫妻这一行，最忌的事就是感情。」 The husband, on frame left, deflates, "
-    "looks down at his bowl and mutters: 「你这人真没劲。」 His chopsticks sag in his hand, "
-    "both stay seated at the table.\n\n"
+    "right, keeps her eyes on her bowl, her face flat and cold, and says slowly "
+    "and coolly: 「我们做夫妻这一行，最忌的事就是感情。」 The husband, on frame left, hears "
+    "it; his smile fades, his shoulders slump, he looks down at his bowl and his "
+    "chopsticks sag in his hand. He stays silent, both stay seated at the table.\n\n"
     "overall_soundscape: a busy tavern at midday, a low wash of nearby "
     "conversation, chopsticks clicking a celadon plate, the rustle of cotton as "
-    "the wife reaches for food, her cool measured voice speaking Chinese, then "
-    "the husband's deflated voice speaking Chinese. No music, no score, no "
-    "narration.\n\n"
+    "the wife reaches for food, her cool measured voice speaking Chinese, then a "
+    "small deflating breath from the husband. No music, no score, no narration.\n\n"
     "non_diegetic_music: N/A"
 )
 
@@ -184,13 +183,14 @@ S01C_PROMPT = (
     "tripod at the same eye-level medium two-shot as the first frame: the frame "
     "line, the lens distance and the size of the background stay constant, both "
     "upper bodies and the tabletop stay fully visible. The husband, frame left, "
-    "looks up at her and says in a low voice, trying to explain: "
-    "「本来今天涨工资，想跟你分享一下喜悦呢。」 The wife, frame right, keeps her eyes on her bowl "
-    "and taps her chopsticks toward him in the air: 「快点吃你的饭。」 Both lower their "
-    "heads to their bowls, the table and the light unchanged.\n\n"
+    "looks up at her and mutters, hurt: 「你这人真没劲。」 He looks down, then adds in a "
+    "low voice, trying to explain: 「本来今天涨工资，想跟你分享一下喜悦呢。」 The wife, frame "
+    "right, keeps her eyes on her bowl and taps her chopsticks toward him in the "
+    "air: 「快点吃你的饭。」 Both lower their heads to their bowls, the table and the "
+    "light unchanged.\n\n"
     "overall_soundscape: the low murmur of the tavern, chopsticks tapping a "
     "celadon bowl, a wooden bench creaking, coarse cotton shifting, the husband's "
-    "quiet voice speaking Chinese, then the wife's short impatient voice speaking "
+    "hurt voice speaking Chinese, then the wife's short impatient voice speaking "
     "Chinese. No music, no score, no narration.\n\n"
     "non_diegetic_music: N/A"
 )
@@ -203,11 +203,12 @@ S01D_PROMPT = (
     "upper bodies and the tabletop stay fully visible. Both eat in silence. The "
     "husband, frame left, takes two quick bites of rice, glances sideways at "
     "her, hides a smile, leans a little closer and says softly: 「娘子。」 The wife, "
-    "frame right, keeps her head down over her bowl and answers, annoyed: "
-    "「又干嘛你。」 The husband grins wider, and says slowly, word by word, his eyes on "
-    "her: 「下辈子我还要和你在一起啊。」 The wife's chopsticks stop in mid-air; she turns "
-    "her head slowly toward him and stares, her expression going blank, the smile "
-    "gone. Both remain seated, the dishes stay in their places.\n\n"
+    "frame right, keeps her head down over her bowl and answers flatly, the exact "
+    "words: 「又干嘛你。」 The husband grins wider, and says slowly, word by word, his "
+    "eyes on her, the exact words: 「下辈子我还要和你在一起啊。」 The wife's chopsticks stop "
+    "in mid-air; she turns her head slowly toward him and stares at him, her "
+    "expression going blank, the smile gone, and she holds the stare through the "
+    "last frame. Both remain seated, the dishes stay in their places.\n\n"
     "overall_soundscape: a busy tavern at midday, the small wet sound of rice "
     "being chewed close by, a chopstick tapping a bowl, the creak of a wooden "
     "bench, coarse cotton rustling as the husband leans closer, his soft voice "
@@ -288,7 +289,7 @@ SHOTS = (
     ProjectShot(
         id="S01C",
         title="固定双人中景 · 涨工资",
-        frames=141,
+        frames=158,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
@@ -305,7 +306,7 @@ SHOTS = (
     ProjectShot(
         id="S01D",
         title="固定双人中景 · 下辈子我还要和你在一起",
-        frames=124,
+        frames=158,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
@@ -319,13 +320,12 @@ SHOTS = (
         ),
         sound="tavern murmur, chewing, a bench creak, the husband's soft voice, the wife's flat voice, then silence",
         video_prompt=S01D_PROMPT,
-        relay_at=-0.10,
         note="24 秒固定镜头的收尾：B 转头死盯，接 S02 的过肩起幅。",
     ),
     ProjectShot(
         id="S02",
         title="过肩推镜 · 一巴掌",
-        frames=158,
+        frames=175,
         width=FRAME_RES[0],
         height=FRAME_RES[1],
         video_res=FRAME_RES,
@@ -356,7 +356,7 @@ PROJECT = Project(
     shots=SHOTS,
     target_lufs=-19.5,
     note=(
-        "5 段素材 / 790 帧 / 30.000s / 16:9 / 24fps。\n"
+        "5 段素材共 858 帧，全部使用；分两组时间压缩成 720 帧 / 30.000s / 16:9 / 24fps。\n"
         "镜头一 24s：S01A-S01D 固定双人中景，末帧接力，统一时间压缩后接成一条。\n"
         "镜头二 6s：S02 过肩推镜，B 扇 A 一巴掌后爆发。\n"
         "A 始终画面左、B 始终画面右；全片坐着，无人离席；无配乐。"
