@@ -1,0 +1,51 @@
+id = "shanghai-jewel-1940s"
+title = "色戒 / 1940s 上海珠宝店"
+description = "港式民国复古写实：暖棕柔金、哑光米、低饱和复古黑、35mm 胶片颗粒、密闭珠宝店钨丝灯"
+version = "1"
+prompt_file = "style.txt"
+
+# 20:9 宽银幕（2.2222:1）。这里不用 2.35 变形宽银幕：这条片子是
+# 1280×576 原生 20:9 画布，不加 ANAMORPHIC 那句，否则模型会按 2.35 构图。
+anamorphic = false
+aspect = 2.2222
+target_lufs = -20.0
+
+video_header = "Live-action 1940s Shanghai period romantic thriller, a 35mm film frame from a restrained art-house production."
+
+default_sound = "the sealed hush of a small jewellery shop at night, a faint electric wall clock ticking somewhere behind the counter, a distant muffled Shanghai street, the dry whisper of silk"
+
+[[sound_rules]]
+keys = ["珠宝", "戒指", "钻", "jewel", "ring", "diamond", "tray"]
+phrase = "a small velvet tray set down on glass, a ring ticking faintly against the velvet"
+
+[[sound_rules]]
+keys = ["展柜", "玻璃", "glass", "case", "vitrine"]
+phrase = "a glass display case settling in its brass frame with a faint creak"
+
+[[sound_rules]]
+keys = ["旗袍", "丝绸", "silk", "qipao", "dress", "衣", "袖"]
+phrase = "the dry whisper of silk as a qipao shifts"
+
+[[sound_rules]]
+keys = ["呼吸", "breath", "breathing"]
+phrase = "a shallow unsteady breath, held and then released"
+
+[[sound_rules]]
+keys = ["泪", "哭", "tear", "sob"]
+phrase = "a small wet catch in the throat, barely audible"
+
+[[sound_rules]]
+keys = ["灯", "lamp", "light", "bulb"]
+phrase = "the faint hum of a tungsten bulb under a silk shade"
+
+[[sound_rules]]
+keys = ["钟", "clock", "time"]
+phrase = "a small electric wall clock ticking steadily in the quiet"
+
+[[sound_rules]]
+keys = ["街", "street", "city", "road"]
+phrase = "a distant muffled Shanghai street, one car horn far away"
+
+[[sound_rules]]
+keys = ["门", "door", "锁", "lock"]
+phrase = "a heavy shop door resting shut, the room sealed and airless"

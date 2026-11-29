@@ -57,6 +57,7 @@ QA 闸门、成片装配一行没动。
 | 《雨夜东京》 | 20.000s | 1920×1080 · 16:9 | -16.21 LUFS / -1.51 dBTP | 2 锚点 + 8 分镜 + 8 视频 | `work/film/雨夜东京_飙车追逐_20s_1080p.mp4` · [项目实录](docs/10_项目实录_雨夜东京.md) |
 | 《ONE HIT》 | 15.000s | 1920×1080 · 16:9 | -16.02 LUFS / -4.18 dBTP | 10 剧照 + 9 视频 | [videos/ONE_HIT/ONE_HIT_SS26_15s_1080p.mp4](videos/ONE_HIT/ONE_HIT_SS26_15s_1080p.mp4) · [项目实录](docs/11_项目实录_ONE_HIT.md) · [提示词全表](docs/12_ONE_HIT_提示词全表.md) |
 | 《汴河荷风》 | 30.000s | 1920×1080 · 16:9 | -18.96 LUFS / -1.51 dBTP | 6 资产 + 9 段素材 + 9 视频 | `work/film/汴河荷风_双姝闲游_30s_1080p.mp4` · [项目实录](docs/13_项目实录_汴河荷风.md) · [提示词全表](docs/14_汴河荷风_提示词全表.md) · [工程经验](docs/15_汴河荷风_工程经验与踩坑.md) |
+| 《色戒 · 珠宝店》 | 30.000s | 1920×864 · **20:9** | -19.69 LUFS / -1.52 dBTP | 2 定妆 + 7 段素材 + 7 视频 | `work/film/色戒_珠宝店_30s_20x9.mp4` · [项目实录](docs/18_项目实录_色戒珠宝店.md) · [提示词全表](docs/19_色戒珠宝店_提示词全表.md) |
 
 > **成片 mp4 不进仓库**——`work/` 整个目录在 `.gitignore` 里（几 GB 中间产物，
 > 跑一遍就重建）。所以前三部的成片写的是本机交付目录 `work/film/` 里的文件名；
@@ -129,6 +130,8 @@ backlot/
 │   ├── 13_项目实录_汴河荷风.md       30s 宋式闲游实录：9 段结构 / 清瘦版迭代 / 质检
 │   ├── 14_汴河荷风_提示词全表.md      六张资产 + 九镜的运行时逐字提示词
 │   ├── 15_汴河荷风_工程经验与踩坑.md  8GB 显存 / 16GB 内存下的两阶段生产与避坑
+│   ├── 18_项目实录_色戒珠宝店.md       30s 20:9 对手戏：七段素材 / 6% 时压 / 无配乐
+│   ├── 19_色戒珠宝店_提示词全表.md     定妆照 + 七镜的运行时逐字提示词
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
 │   ├── cases/                      「案例」区的海报帧缩略图（压过的 JPEG，原图在 work/film/）
 │   └── kongshan/                    《空山剑影》剧作资料（剧本与视听设计、提示词全表）
@@ -187,7 +190,7 @@ backlot/
 │   ├── fashion_lookbook_audio.py   《ONE HIT》160 BPM 配乐合成
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          775 项 pytest 回归测试
+└── tests/                          797 项 pytest 回归测试
 ```
 
 ---
@@ -515,7 +518,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 775 项测试
+python -m pytest tests -q      # 797 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 backlot/h3 --version）
