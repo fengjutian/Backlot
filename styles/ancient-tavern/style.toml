@@ -1,0 +1,49 @@
+id = "ancient-tavern"
+title = "古装酒楼 / 北宋市井日光"
+description = "写实宋代市井酒楼：旧榆木、白灰墙、格子窗柔光；低饱和茶褐与靛青；35mm 胶片"
+version = "1"
+prompt_file = "style.txt"
+
+anamorphic = false
+aspect = 1.7778
+target_lufs = -19.5
+
+video_header = "Live-action Chinese Song-dynasty feature film, a real 35mm frame, 16:9 spherical framing, soft midday daylight."
+
+default_sound = "a busy old tavern at midday, a low wash of nearby conversations, chopsticks tapping celadon bowls, wooden benches creaking softly, the dry rustle of cotton sleeves"
+
+[[sound_rules]]
+keys = ["酒楼", "tavern", "inn", "大堂", "hall"]
+phrase = "a busy old tavern at midday, a low wash of nearby conversations, wooden benches creaking, chopsticks tapping ceramic"
+
+[[sound_rules]]
+keys = ["碗", "bowl", "饭碗", "rice"]
+phrase = "a celadon rice bowl set down on worn wood, chopsticks tapping the rim"
+
+[[sound_rules]]
+keys = ["筷", "chopstick"]
+phrase = "wooden chopsticks clicking lightly against a celadon plate"
+
+[[sound_rules]]
+keys = ["衣", "fabric", "cotton", "sleeve", "袖"]
+phrase = "the dry whisper of coarse cotton sleeves shifting"
+
+[[sound_rules]]
+keys = ["窗", "window", "lattice", "日光", "daylight"]
+phrase = "a faint draught moving through the lattice window, dust settling in the light"
+
+[[sound_rules]]
+keys = ["耳光", "slap", "掌", "巴掌"]
+phrase = "one sharp open-palm slap on skin, a short shocked breath, then the rustle of cotton as her hand is drawn back"
+
+[[sound_rules]]
+keys = ["桌", "table", "wood", "木"]
+phrase = "the dry creak of a worn elm table under resting arms"
+
+[[sound_rules]]
+keys = ["笑", "smile", "laugh"]
+phrase = "a soft breath of laughter under the man's breath"
+
+[[sound_rules]]
+keys = ["吃", "eat", "chew", "扒饭"]
+phrase = "the small wet sound of rice being chewed close to the microphone"

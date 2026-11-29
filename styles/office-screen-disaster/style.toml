@@ -1,0 +1,53 @@
+id = "office-screen-disaster"
+title = "办公室 / 大屏末日误会"
+description = "低饱和水泥灰、暖木色、深色金属；35mm 胶片写实办公室喜剧；大屏影像始终留在屏幕平面内"
+version = "1"
+prompt_file = "style.txt"
+
+anamorphic = false
+aspect = 1.7778
+target_lufs = -18.0
+
+video_header = "Live-action contemporary workplace comedy, a real 35mm film frame, 16:9 spherical framing."
+
+default_sound = "a quiet executive office on a high floor, the soft hum of air-conditioning, a faint distant city through sealed glass, the low electrical hum of a large wall display"
+
+[[sound_rules]]
+keys = ["文件", "纸", "paper", "file", "document"]
+phrase = "a thick stack of papers slamming flat onto a wooden desk, pages skidding and settling"
+
+[[sound_rules]]
+keys = ["领带", "tie", "collar", "领口"]
+phrase = "silk and cotton sliding and snapping as a necktie is pulled loose and dropped"
+
+[[sound_rules]]
+keys = ["遥控", "remote", "button", "按键"]
+phrase = "a single crisp plastic button click from a small remote control"
+
+[[sound_rules]]
+keys = ["屏幕", "大屏", "display", "screen"]
+phrase = "the low electrical hum of a large LED wall display"
+
+[[sound_rules]]
+keys = ["爆炸", "核", "爆声", "explosion", "blast", "shockwave"]
+phrase = "a deep bass-heavy explosion and a roaring shockwave coming from the display speakers"
+
+[[sound_rules]]
+keys = ["耳光", "slap", "掌"]
+phrase = "a single sharp open-palm slap on skin"
+
+[[sound_rules]]
+keys = ["呼吸", "breath", "breathing"]
+phrase = "a short unsteady breath held close to the microphone"
+
+[[sound_rules]]
+keys = ["桌", "desk", "wood", "wooden"]
+phrase = "the dry creak of a solid wooden desk under sudden weight"
+
+[[sound_rules]]
+keys = ["倒地", "落", "fall", "floor", "carpet"]
+phrase = "a heavy muffled body landing on office carpet"
+
+[[sound_rules]]
+keys = ["空调", "air", "office"]
+phrase = "the steady soft hum of office air-conditioning"
