@@ -1,0 +1,21 @@
+id = "abyssal-tide"
+title = "深渊潮汐 / 东方古建筑水术"
+description = "冷蓝灰东方奇幻：墨色云海、暗色古建筑、暖白逆光、真实透明水体；35mm 实拍"
+version = "1"
+prompt_file = "style.txt"
+
+anamorphic = false
+aspect = 1.7778
+target_lufs = -20.0
+
+video_header = "Live-action Eastern fantasy feature film, a real 35mm frame, 16:9, cold blue-grey palette, warm white backlight."
+
+default_sound = "a high cold wind over stone, distant water, a low hollow resonance in the clouds"
+
+[[sound_rules]]
+keys = ["水", "water", "stream", "tide", "wave", "海"]
+phrase = "fast water shearing through the air, fine spray pattering on stone"
+
+[[sound_rules]]
+keys = ["风", "wind"]
+phrase = "a high cold wind crossing the terrace"
