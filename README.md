@@ -139,6 +139,9 @@ backlot/
 │   ├── 22_项目实录_娘子我爱你.md        30s 16:9 夫妻对手戏：四段接力 / 一记耳光 / 无配乐
 │   ├── 23_娘子我爱你_提示词全表.md      定妆 + 五段的运行时逐字提示词
 │   ├── 24_娘子我爱你_工程经验与踩坑.md   8GB 卡：接力段开头不能剪 / 锁机位 / loudnorm
+│   ├── 25_项目实录_深渊潮汐.md          15s 一镜到底：362 帧硬墙 / 175+192 接力 / 尾帧锚定
+│   ├── 26_深渊潮汐_提示词全表.md        风格底座 + 定妆/首帧/尾帧 + 两段长镜的逐字提示词
+│   ├── 27_深渊潮汐_工程经验与踩坑.md     17k+5 网格 / last_frame / 水与玻璃 / ffmpeg 9
 │   ├── showcase.html               项目总览页（自包含单文件，可直接浏览器打开）
 │   ├── cases/                      「案例」区的海报帧缩略图（压过的 JPEG，原图在 work/film/）
 │   └── kongshan/                    《空山剑影》剧作资料（剧本与视听设计、提示词全表）
@@ -197,7 +200,7 @@ backlot/
 │   ├── fashion_lookbook_audio.py   《ONE HIT》160 BPM 配乐合成
 │   ├── dump_project_prompts.py     把项目的全部提示词导成 Markdown（与运行时同路径）
 │   └── archive/                    一次性脚本（龙门客栈早期返工用，仅存档）
-└── tests/                          797 项 pytest 回归测试
+└── tests/                          819 项 pytest 回归测试
 ```
 
 ---
@@ -470,6 +473,9 @@ UI 工作流混着 PE 分支、`ImageCompare` 调试节点和一个 Taxi 示例�
 | [22 项目实录 · 娘子我爱你](docs/22_项目实录_娘子我爱你.md) | 30s 16:9 夫妻对手戏：四段末帧接力 / 一记耳光 / 无配乐 |
 | [23 娘子我爱你 · 提示词全表](docs/23_娘子我爱你_提示词全表.md) | 定妆 + 五段的运行时逐字提示词（图 + 三段式视频） |
 | [24 娘子我爱你 · 工程经验](docs/24_娘子我爱你_工程经验与踩坑.md) | 接力段开头不能剪、锁机位正向写法、loudnorm 与 720 帧 |
+| [25 项目实录 · 深渊潮汐](docs/25_项目实录_深渊潮汐.md) | 15s 一镜到底：362 帧硬墙、175+192 末帧接力、尾帧锚定、原生水效 |
+| [26 深渊潮汐 · 提示词全表](docs/26_深渊潮汐_提示词全表.md) | 风格底座 + 定妆/首帧/尾帧 + 两段长镜的运行时逐字提示词 |
+| [27 深渊潮汐 · 工程经验](docs/27_深渊潮汐_工程经验与踩坑.md) | 17k+5 网格、last_frame、水与玻璃的写法、ffmpeg 9 与交付 |
 | [styles/README](styles/README.md) | 风格包编写指南（模板、字段、音效、视频头部） |
 | [kongshan/00 剧本与视听设计](docs/kongshan/00_剧本与视听设计_空山剑影.md) | 胡金铨美学拆解 + 20 秒卡秒剧本 |
 | [kongshan/01 人物与分镜提示词全表](docs/kongshan/01_人物与分镜提示词全表.md) | 《空山剑影》人物与分镜提示词表 |
@@ -528,7 +534,7 @@ python -m h3 web --port 8080
 
 ```powershell
 pip install -e ".[dev]"        # 测试 / lint / 打包 / web+qa 依赖
-python -m pytest tests -q      # 797 项测试
+python -m pytest tests -q      # 819 项测试
 python -m pytest tests --cov=h3 --cov-report=term-missing --cov-fail-under=70   # 覆盖率（基线 75%）
 python -m ruff check h3 tests scripts   # 只开 E4/E7/E9/F/B，不跟风格较劲
 python -m build --wheel        # 打包冒烟（CI 还会装进干净 venv 跑 backlot/h3 --version）

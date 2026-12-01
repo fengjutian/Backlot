@@ -306,6 +306,7 @@ def run_clip(
     sigma_shift: bool = False,
     turbo_low_vram: bool = False,
     skip_image: bool = False,
+    last_frame: Path | None = None,
     dry_run: bool = False,
     normalize_lufs: float = 0.0,
     ref_max_side: int | None = None,
@@ -334,6 +335,8 @@ def run_clip(
     :param skip_existing: 已有视频且**输入指纹一致**时直接复用，不重烧 GPU。
         ``h3 story`` 用它做断点续跑：8 镜跑到第 7 镜失败，重跑只补最后一镜。
         ``h3 clip`` 默认关着——探索阶段同名覆盖是预期行为。
+    :param last_frame: 可选尾帧图。给了就生成「首帧 → 尾帧」的插值视频，
+        用来把结尾的表情/构图钉死；单图转视频时留 ``None``。
     :param guard: 每个阶段提交前先等「队列空 + 空闲显存够」，必要时
         ``POST /free`` 卸载模型（:func:`h3.session.ensure_ready`）。
         命令行和网页端默认开；库调用默认关，方便测试和嵌入式使用。
@@ -372,6 +375,8 @@ def run_clip(
     for src in refs:
         if not Path(src).exists():
             raise FileNotFoundError(f"参考图不存在: {src}")
+    if last_frame is not None and not Path(last_frame).exists():
+        raise FileNotFoundError(f"尾帧图不存在: {last_frame}")
 
     texts = compose_clip_prompts(
         core,
@@ -402,6 +407,7 @@ def run_clip(
         "turbo_low_vram": turbo_low_vram,
         # --skip-image 时视频的输入是磁盘上那张图，它的内容也算输入。
         "image": manifest.file_digest(image_path) if skip_image else "",
+        "last_frame": manifest.file_digest(last_frame) if last_frame else "",
         "refs": [(Path(p).name, manifest.file_digest(p)) for p in refs],
     }
     # 默认武侠保持旧 key，避免升级后所有旧 clip 都被判为「参数已变」。
@@ -580,8 +586,12 @@ def run_clip(
         # dry-run 下首帧图并没有真的生成，所以用**占位文件名**建图——
         # 图的结构不依赖这个文件名，只依赖它是个合法的 ComfyUI input 引用。
         uploaded = f"{name}.png"
+        uploaded_last = f"{name}-last.png" if last_frame is not None else None
     else:
         uploaded = client.upload_image(image_path)
+        uploaded_last = (
+            client.upload_image(Path(last_frame)) if last_frame is not None else None
+        )
 
     video_steps = (
         degrade_mod.video_ladder(frames, allow_shorter=allow_shorter)
@@ -601,6 +611,7 @@ def run_clip(
             length=used_frames,
             noise_seed=seed + 1000,
             first_frame=uploaded,
+            last_frame=uploaded_last,
             filename_prefix=f"h3/clip/{name}",
             steps=steps,
             lora_name=lora_name,
